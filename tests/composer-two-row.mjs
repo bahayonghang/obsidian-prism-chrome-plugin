@@ -2049,7 +2049,8 @@ async function checkChatGPTWorkUtilityDrawer(suite) {
       ['reach-12', '.work-utility-drawer-inner{margin-top:-12px;padding-top:8px}'],
       ['reach-20', '.work-utility-drawer-inner{margin-top:-20px;padding-top:16px}'],
       ['reach-32', '.work-utility-drawer-inner{margin-top:-32px;padding-top:28px}'],
-      ['reach-rel-transform', '.work-utility-drawer-inner{position:relative;top:-18px;transform:translateY(-10px);margin-top:-24px;padding-top:20px}']
+      ['reach-rel-transform', '.work-utility-drawer-inner{position:relative;top:-18px;transform:translateY(-10px);margin-top:-24px;padding-top:20px}'],
+      ['reach-tw4-translate', '.work-utility-drawer-inner{translate:0 -24px;margin-top:0;padding-top:20px}.work-utility-drawer-surface{translate:0 -12px}']
     ]) {
       const tag = await page.addStyleTag({ content: css });
       await page.evaluate(() => ObsidianPrismRuntime.refresh());
@@ -2061,6 +2062,9 @@ async function checkChatGPTWorkUtilityDrawer(suite) {
         return { topDelta: Math.round((sr.top - cr.bottom) * 10) / 10, suggGap: Math.round((sgr.top - sr.bottom) * 10) / 10 };
       }, { cardSel: s.nextGenComposerLayout, surfaceSel: s.workUtilityDrawerSurface, suggSel: s.workSuggestions });
       assert.ok(geom.topDelta >= -0.5 && geom.topDelta <= 1.5, `${engine} chatgpt Work drawer ${variant}: zero overlap and zero gap (delta=${geom.topDelta}px)`);
+      if (variant === 'reach-tw4-translate') {
+        assert.equal(geom.topDelta, 0, `${engine} chatgpt Work drawer ${variant}: Tailwind v4 translate neutralised cleanly (topDelta=${geom.topDelta}px)`);
+      }
       assert.ok(geom.suggGap >= 8, `${engine} chatgpt Work drawer ${variant}: suggestion cards remain clear (gap=${geom.suggGap}px)`);
       await tag.evaluate(node => node.remove());
     }

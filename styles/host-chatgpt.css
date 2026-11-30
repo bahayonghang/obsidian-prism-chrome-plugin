@@ -249,8 +249,8 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="
   --thread-body-max-width: var(--op-reading-width, 48rem) !important;
   --user-chat-width: min(100%, calc(var(--op-reading-width, 48rem) * 0.8)) !important;
 }
-html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"]),
-html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) main [class*="--thread-content-responsive-max-width"]:has([data-turn-key]):not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom)) :has(> form[data-chatgpt-composer]:not([data-composer-placement="home"])):not([data-thread-composer-backdrop="true"],[data-thread-composer-backdrop="true"] *,#thread-bottom,#thread-bottom *):not(:has([data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) {
+html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) main [class*="--thread-content-responsive-max-width"]:not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> [data-turn-key]):not([class*="transcriptContent"]),
+html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) main [class*="--thread-content-responsive-max-width"]:has([data-turn-key]):not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> form[data-chatgpt-composer]:not([data-composer-placement="home"])):not([data-thread-composer-backdrop="true"],[data-thread-composer-backdrop="true"] *,#thread-bottom,#thread-bottom *) {
   --thread-content-max-width: var(--op-reading-width, 48rem) !important;
   --thread-content-responsive-max-width: var(--op-reading-width, 48rem) !important;
   --thread-body-max-width: var(--op-reading-width, 48rem) !important;
@@ -274,6 +274,25 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="
 /* === end Content Width Presets (v0.3.1 #21) === */
 
 /* === Reference Composer Surface & Model Capsule (v0.3.0) === */
+/* v0.4.7 #63: ChatGPT-scoped Composer Surface & grid inline-size guarantee (keeps Gemini Composer Surface untouched). */
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"],
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) :where(#composer-background) {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: min(var(--op-composer-min-width, 280px), calc(100vw - 32px)) !important;
+  align-self: stretch !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"] :is(textarea, [contenteditable="true"], #prompt-textarea) {
+  width: 100%;
+  min-width: 0;
+}
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"] :is([data-op-composer-grid="true"], [data-op-composer-compact-grid="true"]),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"] :has(> :is([data-op-composer-grid="true"], [data-op-composer-compact-grid="true"])) {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
 /* The home composer body paints a second capsule inside the Prism card. */
 html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][data-op-home="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"] [data-composer-body][data-composer-layout] {
   background-color: transparent !important;
@@ -332,35 +351,28 @@ html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:no
 }
 
 /* === v0.4.7 #64 Work Utility Drawer === */
-html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-drawer="true"] {
-  top: calc(100% + 1px) !important;
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-drawer="true"],
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-drawer="true"] :has([data-op-composer-drawer-surface="true"]) {
   bottom: auto !important;
-  left: 0 !important;
-  right: 0 !important;
   margin-top: 0 !important;
   margin-bottom: 0 !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
   transform: none !important;
+  translate: none !important;
   overflow: visible !important;
   background: transparent !important;
   background-image: none !important;
   border: 0 !important;
   box-shadow: none !important;
 }
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-drawer="true"] {
+  top: calc(100% + 1px) !important;
+  left: 0 !important;
+  right: 0 !important;
+}
 html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-drawer="true"] :has([data-op-composer-drawer-surface="true"]) {
   top: auto !important;
-  bottom: auto !important;
-  margin-top: 0 !important;
-  margin-bottom: 0 !important;
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
-  transform: none !important;
-  overflow: visible !important;
-  background: transparent !important;
-  background-image: none !important;
-  border: 0 !important;
-  box-shadow: none !important;
 }
 html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-composer-drawer-surface="true"] {
   box-sizing: border-box !important;
@@ -372,6 +384,7 @@ html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:no
   margin-bottom: 0 !important;
   padding: 6px 10px !important;
   transform: none !important;
+  translate: none !important;
   overflow: visible !important;
   background-color: var(--op-composer-drawer-bg) !important;
   background-image: var(--op-composer-drawer-sheen) !important;

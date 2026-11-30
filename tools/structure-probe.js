@@ -48,11 +48,11 @@
       composerLayout: '[data-composer-layout]',
       composerGrids: { selector: 'form[data-chatgpt-composer] *, form[data-composer-placement] *, [data-composer-layout] *', where: 'grid' },
       composerButtons: { composerButtons: 'form[data-chatgpt-composer] button, form[data-composer-placement] button', limit: 12 },
-      composerAncestors: { ancestorsOf: 'form[data-chatgpt-composer]', depth: 12 },
+      composerAncestors: { ancestorsOf: 'form[data-chatgpt-composer], form[data-composer-placement]', depth: 12 },
       composerSurfaceAncestors: { composerSurfaceAncestors: true },
       composerWidthAB: { composerWidthAB: true },
       workUtilityDrawer: { workUtilityDrawer: true },
-      composerSiblings: { siblingsAfter: 'form[data-chatgpt-composer]' },
+      composerSiblings: { siblingsAfter: 'form[data-chatgpt-composer], form[data-composer-placement]' },
       contentFades: { selector: '[class*="content-fade"], .content-fade, [class*="fade-mask"]', limit: 12 },
       threadBottomSiblings: { siblingsAfter: '#thread-bottom' },
       dockSiblings: { siblingsAfter: '#thread-bottom-container' },
@@ -62,13 +62,13 @@
       threadComposerBackdrop: '[data-thread-composer-backdrop]',
       scrollFooterSiblings: { siblingsAfter: '[data-thread-scroll-footer]' },
       composerBackdropSiblings: { siblingsAfter: '[data-thread-composer-backdrop]' },
-      scrollerOverlap: { scrollerOverlap: { composer: ['[data-composer-layout]', 'form[data-chatgpt-composer]'], footer: '#thread-bottom-container' } },
+      scrollerOverlap: { scrollerOverlap: { composer: ['[data-composer-layout]', 'form[data-chatgpt-composer]', 'form[data-composer-placement]'], footer: '#thread-bottom-container' } },
       cornerFloats: { cornerFloats: true },
       composerFooter: {
         paintedFooter: {
-          form: 'form[data-chatgpt-composer]',
-          composerLayout: 'form[data-chatgpt-composer] [data-composer-layout]',
-          editor: 'form[data-chatgpt-composer] [contenteditable="true"]'
+          form: 'form[data-chatgpt-composer], form[data-composer-placement]',
+          composerLayout: 'form[data-chatgpt-composer] [data-composer-layout], form[data-composer-placement] [data-composer-layout]',
+          editor: 'form[data-chatgpt-composer] [contenteditable="true"], form[data-composer-placement] [contenteditable="true"]'
         },
         markers: { scrollFooter: '[data-thread-scroll-footer]', composerBackdrop: '[data-thread-composer-backdrop]' }
       },
@@ -123,7 +123,7 @@
   const ANCHOR_STYLE_KEYS = ['anchorName', 'anchorScope', 'positionAnchor', 'positionArea', 'insetInlineStart', 'insetInlineEnd', 'insetBlockStart', 'insetBlockEnd', 'width'];
   const INTERACTIVE_SELECTOR = 'a[href],button,[role="button"],input,textarea,select';
   const CORNER_EXCLUDED_SELF = 'main, [role="main"]';
-  const CORNER_EXCLUDED_ANCESTOR = 'dialog, [role="dialog"], [aria-modal="true"], [data-op-owned], form[data-chatgpt-composer], input-area-v2, input-container';
+  const CORNER_EXCLUDED_ANCESTOR = 'dialog, [role="dialog"], [aria-modal="true"], [data-op-owned], form[data-chatgpt-composer], form[data-composer-placement], input-area-v2, input-container';
   const CUSTOM_PROPERTIES = [
     '--thread-content-max-width',
     '--thread-content-responsive-max-width',
@@ -787,7 +787,7 @@
   // v0.4.6 #57: Dots view read-only structural/cascade sampler (zero text, zero PII, zero hashed class names).
   function collectDotsView() {
     const main = document.querySelector('main, [role="main"]');
-    const form = document.querySelector('form[data-chatgpt-composer]');
+    const form = document.querySelector('form[data-chatgpt-composer], form[data-composer-placement]');
     const composer = form?.querySelector('[data-composer-layout]') || document.querySelector('[data-composer-layout]') || form;
     const scroller = findMessageScrollerNode();
     let composerBorder = { found: false };
@@ -880,6 +880,15 @@
     'display', 'flexDirection', 'alignItems', 'justifyContent',
     'width', 'minWidth', 'maxWidth', 'marginLeft', 'marginRight', 'position', 'zIndex'
   ];
+  function describeNodeSummary(element) {
+    return {
+      tag: element.localName,
+      classes: [...element.classList].slice(0, 16).map(redactClass),
+      data: data(element),
+      role: element.getAttribute('role') || null,
+      rect: rect(element)
+    };
+  }
   function describeAncestorLayer(element, depth) {
     const cs = getComputedStyle(element);
     const readVar = prop => {
@@ -888,12 +897,8 @@
     };
     return {
       depth,
-      tag: element.localName,
-      classes: [...element.classList].slice(0, 16).map(redactClass),
-      data: data(element),
-      role: element.getAttribute('role') || null,
+      ...describeNodeSummary(element),
       isContents: cs.display === 'contents',
-      rect: rect(element),
       style: readRedactedStyles(cs, ANCESTOR_CHAIN_STYLE_KEYS),
       widthVars: {
         '--thread-content-max-width': readVar('--thread-content-max-width'),
@@ -1019,7 +1024,18 @@
     let drawerCs = null;
     let hasRoleGroup = false;
     let buttonCount = 0;
-    for (const child of surface.children) {
+    const directChildren = [];
+    const collectDirectLayoutChildren = (parent, depth = 0) => {
+      for (const child of parent.children) {
+        if (getComputedStyle(child).display === 'contents' && depth < 3) {
+          collectDirectLayoutChildren(child, depth + 1);
+        } else {
+          directChildren.push(child);
+        }
+      }
+    };
+    collectDirectLayoutChildren(surface, 0);
+    for (const child of directChildren) {
       if (child.matches('[data-op-owned], dialog, [role="dialog"], [role="menu"]')) continue;
       if (child.querySelector('[contenteditable="true"], textarea')) continue;
       const cs = getComputedStyle(child);
@@ -1070,19 +1086,9 @@
       top: redactStyle(drawerCs.top || ''),
       hasRoleGroup,
       buttonCount,
-      drawer: {
-        tag: drawer.localName,
-        classes: [...drawer.classList].slice(0, 16).map(redactClass),
-        data: data(drawer),
-        role: drawer.getAttribute('role') || null,
-        rect: rect(drawer)
-      },
+      drawer: describeNodeSummary(drawer),
       drawerSurface: {
-        tag: drawerSurface.localName,
-        classes: [...drawerSurface.classList].slice(0, 16).map(redactClass),
-        data: data(drawerSurface),
-        role: drawerSurface.getAttribute('role') || null,
-        rect: rect(drawerSurface),
+        ...describeNodeSummary(drawerSurface),
         style: readRedactedStyles(drawerSurfaceCs, ['position', 'zIndex', 'backgroundColor', 'borderRadius', 'borderTopWidth', 'borderBottomWidth'])
       }
     };

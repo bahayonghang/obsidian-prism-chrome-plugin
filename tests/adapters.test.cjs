@@ -3155,3 +3155,165 @@ test('v0.4.7 #64: Work Utility drawer descendants are excluded from all composer
   assert.equal(ad.modelSelectorTrigger(), null, 'modelSelectorTrigger does not fall back to drawer decoy when real model trigger is hidden');
   assert.equal(ad.activeModelLabel(), '', 'activeModelLabel does not fall back to drawer decoy when real model trigger is hidden');
 });
+
+test('v0.4.7 review: findComposerDrawer uses structural-only guards without aria-label so fallback drawers with Attach/添加 buttons are recognized while structural plus/leading branches are rejected', () => {
+  const A = adapters();
+
+  const buildFallbackCase = ({ withPlusTestId = false, withLeadingAttr = false, buttonAriaLabels = ['Attach workspace files', '添加工作区插件'] } = {}) => {
+    const { doc, body, el } = makeDoc('chatgpt');
+    const main = el('main', {}, { rect: { left: 0, top: 0, right: 1280, bottom: 900, width: 1280, height: 900 } });
+    const form = el('form', { 'data-composer-placement': 'home' }, { rect: { left: 200, top: 300, right: 968, bottom: 420, width: 768, height: 120 } });
+    const composer = el('div', { 'data-composer-layout': 'multiline' }, {
+      rect: { left: 200, top: 300, right: 968, bottom: 420, width: 768, height: 120 },
+      style: { display: 'block', position: 'relative', visibility: 'visible', opacity: '1' }
+    });
+    const editor = el('div', { contenteditable: 'true', role: 'textbox' }, {
+      rect: { left: 212, top: 312, right: 956, bottom: 356, width: 744, height: 44 }
+    });
+    composer.append(editor);
+
+    const drawerAttrs = withLeadingAttr ? { 'data-composer-leading-controls': '' } : {};
+    const drawer = el('div', drawerAttrs, {
+      rect: { left: 200, top: 416, right: 968, bottom: 462, width: 768, height: 46 },
+      style: { display: 'block', position: 'absolute', visibility: 'visible', opacity: '1', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    });
+    const drawerSurface = el('div', {}, {
+      rect: { left: 200, top: 416, right: 968, bottom: 462, width: 768, height: 46 },
+      style: { display: 'flex', position: 'static', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(47, 47, 47)', borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px' }
+    });
+    buttonAriaLabels.forEach((aria, i) => {
+      const btnAttrs = { type: 'button', 'aria-label': aria };
+      if (withPlusTestId && i === 0) btnAttrs['data-testid'] = 'composer-plus-btn';
+      drawerSurface.append(el('button', btnAttrs, {
+        rect: { left: 212 + i * 120, top: 424, right: 320 + i * 120, bottom: 452, width: 108, height: 28 }
+      }));
+    });
+    drawer.append(drawerSurface);
+    composer.append(drawer);
+    form.append(composer);
+    main.append(form);
+    body.append(main);
+    return { doc, composer, drawer, drawerSurface };
+  };
+
+  // Fallback drawer without [role="group"] whose buttons happen to use "Attach..." / "添加..." aria-labels MUST be recognized.
+  const fallbackWithAttach = buildFallbackCase();
+  const detected = A.forHost('chatgpt', fallbackWithAttach.doc).composerDrawer(fallbackWithAttach.composer);
+  assert.ok(detected, 'fallback drawer without role="group" holding Attach/添加 aria-labels is recognized');
+  assert.equal(detected.container, fallbackWithAttach.drawer);
+  assert.equal(detected.surface, fallbackWithAttach.drawerSurface);
+
+  // Structural composer-plus-btn and data-composer-leading-controls guards reject non-drawer controls.
+  const plusBranch = buildFallbackCase({ withPlusTestId: true });
+  assert.equal(A.forHost('chatgpt', plusBranch.doc).composerDrawer(plusBranch.composer), null, 'rejects child containing [data-testid="composer-plus-btn"]');
+
+  const leadingBranch = buildFallbackCase({ withLeadingAttr: true });
+  assert.equal(A.forHost('chatgpt', leadingBranch.doc).composerDrawer(leadingBranch.composer), null, 'rejects [data-composer-leading-controls] branch');
+});
+
+test('v0.4.7 review: computeComposerMinWidth prevents overflow in narrow columns, side panels, and narrow viewports without collapsing shrink-to-fit ancestors', () => {
+  const A = adapters();
+
+  const buildChain = ({
+    viewportWidth = 1707,
+    mainRect = { left: 260, top: 0, right: 1707, bottom: 900, width: 1447, height: 900 },
+    stagePad = 20,
+    colRect = { left: 320, top: 300, right: 1446, bottom: 440, width: 1126, height: 140 },
+    colMaxWidth = '1126px',
+    colInlineWidth = '',
+    wrapShrink = false,
+    wrapRect = null,
+    composerWidth = 1126,
+    panelRect = null
+  } = {}) => {
+    const { doc, body, el } = makeDoc('chatgpt');
+    const main = el('main', {}, {
+      rect: mainRect,
+      style: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', maxWidth: 'none', paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px' }
+    });
+    const stageWidth = panelRect && panelRect.left < mainRect.right ? Math.max(0, mainRect.width - (mainRect.right - panelRect.left)) : mainRect.width;
+    const stage = el('div', { class: 'nextgen-home-stage' }, {
+      rect: { left: mainRect.left, top: 52, right: mainRect.left + stageWidth, bottom: 900, width: stageWidth, height: 848 },
+      style: { display: 'flex', flexDirection: 'column', alignItems: 'center', maxWidth: 'none', paddingLeft: `${stagePad}px`, paddingRight: `${stagePad}px`, borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box' }
+    });
+    const col = el('div', { class: 'nextgen-composer-column' }, {
+      rect: colRect,
+      style: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', maxWidth: colMaxWidth, width: colInlineWidth || `${colRect.width}px`, paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box' }
+    });
+    if (colInlineWidth) col.style.width = colInlineWidth;
+    const effectiveWrapRect = wrapRect || (wrapShrink ? { left: colRect.left, top: colRect.top, right: colRect.left + composerWidth, bottom: colRect.bottom, width: composerWidth, height: colRect.height } : colRect);
+    const wrap = el('div', { class: 'nextgen-composer-flex-wrap' }, {
+      rect: effectiveWrapRect,
+      style: {
+        display: 'flex', flexDirection: 'column', alignItems: 'stretch', maxWidth: 'none',
+        width: wrapShrink ? 'fit-content' : `${effectiveWrapRect.width}px`,
+        marginLeft: '0px', marginRight: wrapShrink ? '400px' : '0px',
+        paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box'
+      }
+    });
+    const form = el('form', { 'data-composer-placement': 'home' }, {
+      rect: effectiveWrapRect,
+      style: { display: 'block', maxWidth: 'none', width: `${effectiveWrapRect.width}px`, paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box' }
+    });
+    const composer = el('div', { 'data-composer-layout': 'multiline' }, {
+      rect: { left: effectiveWrapRect.left, top: effectiveWrapRect.top, right: effectiveWrapRect.left + composerWidth, bottom: effectiveWrapRect.bottom, width: composerWidth, height: 110 },
+      style: { display: 'block', boxSizing: 'border-box' }
+    });
+    form.append(composer);
+    wrap.append(form);
+    col.append(wrap);
+    stage.append(col);
+    main.append(stage);
+    body.append(main);
+    return A.computeComposerMinWidth({ composer, primary: main, primaryRect: mainRect, panelRect, viewportWidth });
+  };
+
+  // Normal wide desktop & shrink-to-fit inside >=280px columns return null (CSS uses 280px floor, zero root-var churn).
+  assert.equal(buildChain(), null, 'wide column (>=280px) returns null');
+  assert.equal(buildChain({ wrapShrink: true, composerWidth: 280 }), null, 'shrink-to-fit inside wide column preserves 280px floor');
+  assert.equal(buildChain({ colRect: { left: 320, top: 300, right: 660, bottom: 440, width: 340, height: 140 }, colMaxWidth: '340px', wrapShrink: true, composerWidth: 280 }), null, 'shrink-to-fit inside 340px column preserves 280px floor');
+
+  // Narrow 220px column (max-width, explicit inline width, and 2nd-pass idempotency) returns 220.
+  assert.equal(buildChain({ colRect: { left: 320, top: 300, right: 540, bottom: 440, width: 220, height: 140 }, colMaxWidth: '220px', composerWidth: 280 }), 220, 'max-width: 220px caps min-width to 220');
+  assert.equal(buildChain({ colRect: { left: 320, top: 300, right: 540, bottom: 440, width: 220, height: 140 }, colMaxWidth: '220px', composerWidth: 220 }), 220, '2nd-pass idempotency keeps 220 without oscillation');
+  assert.equal(buildChain({ colRect: { left: 320, top: 300, right: 540, bottom: 440, width: 220, height: 140 }, colMaxWidth: 'none', colInlineWidth: '220px', composerWidth: 220 }), 220, 'explicit inline width: 220px caps min-width to 220');
+
+  // Inside-main right side panel (820px viewport: 260px sidebar + 560px main containing 360px right panel, 40px stage padding -> 160px).
+  assert.equal(buildChain({
+    viewportWidth: 820,
+    mainRect: { left: 260, top: 0, right: 820, bottom: 900, width: 560, height: 900 },
+    panelRect: { left: 460, top: 52, right: 820, bottom: 900, width: 360, height: 848 },
+    colRect: { left: 280, top: 300, right: 440, bottom: 440, width: 160, height: 140 },
+    colMaxWidth: '768px',
+    composerWidth: 280
+  }), 160, 'inside-main side panel subtracts panel overlap and padding to 160');
+
+  // Sibling right side panel outside <main> at >960px viewport (1020px: 260px sidebar + 200px main + 560px sibling aside -> 160px).
+  assert.equal(buildChain({
+    viewportWidth: 1020,
+    mainRect: { left: 260, top: 0, right: 460, bottom: 900, width: 200, height: 900 },
+    panelRect: { left: 460, top: 0, right: 1020, bottom: 900, width: 560, height: 900 },
+    colRect: { left: 280, top: 300, right: 440, bottom: 440, width: 160, height: 140 },
+    colMaxWidth: '768px',
+    composerWidth: 280
+  }), 160, 'flex-shrunk sibling side panel outside <main> at >960px caps min-width to 160');
+
+  // Overlaying fixed sibling side panel outside <main> overlapping main (1020px: main 260..1020, fixed sibling panel 460..1020 -> 160px).
+  assert.equal(buildChain({
+    viewportWidth: 1020,
+    mainRect: { left: 260, top: 0, right: 1020, bottom: 900, width: 760, height: 900 },
+    panelRect: { left: 460, top: 0, right: 1020, bottom: 900, width: 560, height: 900 },
+    colRect: { left: 280, top: 300, right: 440, bottom: 440, width: 160, height: 140 },
+    colMaxWidth: '768px',
+    composerWidth: 280
+  }), 160, 'overlaying sibling side panel outside <main> subtracts overlap to 160');
+
+  // <=540px viewport (500px) with open 260px sidebar (main 240px, 40px padding -> 200px).
+  assert.equal(buildChain({
+    viewportWidth: 500,
+    mainRect: { left: 260, top: 0, right: 500, bottom: 900, width: 240, height: 900 },
+    colRect: { left: 280, top: 300, right: 480, bottom: 440, width: 200, height: 140 },
+    colMaxWidth: '768px',
+    composerWidth: 280
+  }), 200, '<=540px viewport with open sidebar caps min-width to 200');
+});

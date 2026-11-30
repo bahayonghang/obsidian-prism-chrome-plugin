@@ -44,7 +44,7 @@
           'main',
           '[class*="transcriptContent"]',
           'main [class*="--thread-content-responsive-max-width"]',
-          'main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"])'
+          'main [class*="--thread-content-responsive-max-width"]:not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> [data-turn-key]):not([class*="transcriptContent"])'
         ],
         userTurnTargets: [
           '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
@@ -66,7 +66,7 @@
           '[data-thread-composer-backdrop="true"]',
           '[data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer])',
           '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]',
-          'main [class*="--thread-content-responsive-max-width"]:has([data-turn-key]):not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom)) :has(> form[data-chatgpt-composer]:not([data-composer-placement="home"])):not([data-thread-composer-backdrop="true"],[data-thread-composer-backdrop="true"] *,#thread-bottom,#thread-bottom *):not(:has([data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort]))'
+          'main [class*="--thread-content-responsive-max-width"]:has([data-turn-key]):not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> form[data-chatgpt-composer]:not([data-composer-placement="home"])):not([data-thread-composer-backdrop="true"],[data-thread-composer-backdrop="true"] *,#thread-bottom,#thread-bottom *)'
         ]
       },
       threadColumns: '[class*="transcriptContent"], .thread, [data-testid="conversation-thread"], [class*="thread-content"]',
@@ -1550,7 +1550,8 @@
         if (child.matches?.(OVERLAY_EXCLUDED) || child.closest?.(OVERLAY_EXCLUDED) ||
             child.querySelector?.('dialog,[role="dialog"],[aria-modal="true"]')) continue;
         if (spec.attachments && child.matches?.(spec.attachments)) continue;
-        if (spec.addTriggers && (child.matches?.(spec.addTriggers) || child.querySelector?.('[data-testid="composer-plus-btn"]'))) continue;
+        if (child.matches?.('[data-testid="composer-plus-btn"], [data-composer-leading-controls], [data-composer-trailing-controls], [data-composer-body]') ||
+            child.querySelector?.('[data-testid="composer-plus-btn"], [data-composer-leading-controls], [data-composer-body]')) continue;
         if (getStyle(child, view)?.position !== 'absolute') continue;
 
         const rawGroup = child.matches?.('[role="group"]')
@@ -1563,9 +1564,8 @@
           !(spec.attachments && btn.closest?.(spec.attachments))
         );
         const hasAttachmentDesc = Boolean(spec.attachments && child.querySelector?.(spec.attachments));
-        const hasAddTriggerDesc = Boolean(spec.addTriggers && child.querySelector?.(spec.addTriggers));
-        if (!group && (hasAttachmentDesc || hasAddTriggerDesc)) continue;
-        const minButtons = (hasAttachmentDesc || hasAddTriggerDesc) ? 2 : (group ? 1 : 2);
+        if (!group && hasAttachmentDesc) continue;
+        const minButtons = hasAttachmentDesc ? 2 : (group ? 1 : 2);
         if (buttons.length < minButtons) continue;
 
         const probeRect = normalizeBox((group || child).getBoundingClientRect?.());
@@ -2095,6 +2095,132 @@
     const bottom = Number.isFinite(Number(rect.bottom)) ? Number(rect.bottom) : top + height;
     return { left, top, right, bottom, width, height };
   }
+  const COMPOSER_MIN_WIDTH_TARGET = 280;
+  function computeComposerMinWidth({ composer, primary = null, primaryRect = null, panelRect = null, viewportWidth = 0 } = {}) {
+    if (!composer || isOwned(composer)) return null;
+    const view = composer.ownerDocument?.defaultView || global;
+    if (!view?.getComputedStyle) return null;
+    const px = value => {
+      const n = parseFloat(value);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    const pxLength = value => {
+      if (typeof value !== 'string' || !value.endsWith('px')) return null;
+      const n = parseFloat(value);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    };
+    const composerRect = normalizeBox(composer.getBoundingClientRect?.());
+    const pRect = normalizeBox(primaryRect || primary?.getBoundingClientRect?.());
+    const sPanelRect = normalizeBox(panelRect);
+
+    const ancestorsBottomUp = [];
+    let reachedPrimary = false;
+    for (let node = composer.parentElement, steps = 0; node && steps < 48; node = node.parentElement, steps++) {
+      const tag = (node.localName || node.tagName || '').toLowerCase();
+      if (tag === 'body' || tag === 'html') break;
+      const cs = getStyle(node, view);
+      if (cs?.display === 'contents') {
+        if (primary && node === primary) { reachedPrimary = true; break; }
+        continue;
+      }
+      ancestorsBottomUp.push({ node, cs });
+      if (primary && node === primary) { reachedPrimary = true; break; }
+    }
+    const chain = ancestorsBottomUp.reverse();
+    const chromes = chain.map(({ cs }) =>
+      px(cs?.paddingLeft) + px(cs?.paddingRight) + px(cs?.borderLeftWidth) + px(cs?.borderRightWidth)
+    );
+    const chromeAfter = new Array(chain.length).fill(0);
+    for (let i = chain.length - 2; i >= 0; i--) {
+      chromeAfter[i] = chromeAfter[i + 1] + chromes[i + 1];
+    }
+    const totalInnerChrome = chain.length ? chromeAfter[0] + chromes[0] : 0;
+
+    let avail = viewportWidth > 0 ? Math.max(0, viewportWidth - 32) : Infinity;
+    const panelOverlapOn = rect => {
+      if (!rect || !sPanelRect) return 0;
+      return Math.max(0, Math.min(rect.right, sPanelRect.right) - Math.max(rect.left, sPanelRect.left));
+    };
+    const primaryAvailWidth = rect => {
+      if (!rect) return Infinity;
+      let w = Math.max(0, rect.width - panelOverlapOn(rect));
+      if (viewportWidth > 0 && rect.left >= 0) {
+        const rightPanelW = sPanelRect && sPanelRect.left > rect.left ? sPanelRect.width : 0;
+        w = Math.min(w, Math.max(0, viewportWidth - rect.left - rightPanelW));
+      }
+      return w;
+    };
+    if (!reachedPrimary && pRect) {
+      const pCs = primary ? getStyle(primary, view) : null;
+      const pChrome = pCs ? (px(pCs.paddingLeft) + px(pCs.paddingRight) + px(pCs.borderLeftWidth) + px(pCs.borderRightWidth)) : 0;
+      avail = Math.min(avail, Math.max(0, primaryAvailWidth(pRect) - pChrome - totalInnerChrome));
+    }
+
+    let seenShrinkToFit = false;
+    let prevInner = null;
+    for (let i = 0; i < chain.length; i++) {
+      const { node, cs } = chain[i];
+      if (!cs) continue;
+      const elChrome = chromes[i];
+      const belowChrome = chromeAfter[i];
+      const maxW = pxLength(cs.maxWidth);
+      if (maxW !== null) {
+        const maxInner = cs.boxSizing === 'border-box' ? Math.max(0, maxW - elChrome) : maxW;
+        avail = Math.min(avail, Math.max(0, maxInner - belowChrome));
+      }
+      const elRect = node === primary && pRect ? pRect : normalizeBox(node.getBoundingClientRect?.());
+      const elInner = elRect ? Math.max(0, elRect.width - elChrome) : null;
+      if (node === primary && elRect) {
+        const availMain = primaryAvailWidth(elRect);
+        avail = Math.min(avail, Math.max(0, availMain - elChrome - belowChrome));
+        prevInner = Math.max(0, availMain - elChrome);
+        continue;
+      }
+      if (!elRect || elInner === null) continue;
+
+      const inlineWidth = typeof node.style?.width === 'string' ? node.style.width.trim() : '';
+      const explicitNumericInlineWidth = /^\d+(?:\.\d+)?(?:px|rem|em|%|vw|cqi|ch)$/i.test(inlineWidth);
+      const intrinsicInlineWidth = /(?:fit|min|max)-content/i.test(inlineWidth);
+      const composerOverflowsEl = Boolean(composerRect && composerRect.width > elInner - belowChrome + 0.5);
+      const atMaxWidth = maxW !== null && elRect.width >= maxW - 1.5;
+
+      let isShrinkToFit = false;
+      if (!explicitNumericInlineWidth && !composerOverflowsEl && !atMaxWidth) {
+        const parentCs = i > 0 ? chain[i - 1].cs : null;
+        const parentDisplay = parentCs?.display || '';
+        const display = cs.display || '';
+        const isFlexParent = /^(?:inline-)?flex$/.test(parentDisplay);
+        const isColumnFlexParent = isFlexParent && /^column/.test(parentCs?.flexDirection || '');
+        const isRowFlexParent = isFlexParent && !isColumnFlexParent;
+        const isGridParent = /^(?:inline-)?grid$/.test(parentDisplay);
+        const narrowerThanParent = prevInner !== null && elRect.width < prevInner - 1.5;
+        if (intrinsicInlineWidth || /^(?:inline|table)/.test(display) || (cs.float && cs.float !== 'none')) {
+          isShrinkToFit = true;
+        } else if ((cs.position === 'absolute' || cs.position === 'fixed') && (cs.left === 'auto' || cs.right === 'auto')) {
+          isShrinkToFit = true;
+        } else if (isColumnFlexParent && narrowerThanParent) {
+          const stretches = cs.alignSelf === 'stretch' || (cs.alignSelf === 'auto' && (parentCs?.alignItems === 'stretch' || parentCs?.alignItems === 'normal' || !parentCs?.alignItems));
+          const asymmetricMargins = Math.abs(px(cs.marginLeft) - px(cs.marginRight)) > 1;
+          if (!stretches || asymmetricMargins) isShrinkToFit = true;
+        } else if (isGridParent && narrowerThanParent) {
+          const stretches = cs.justifySelf === 'stretch' || (cs.justifySelf === 'auto' && (parentCs?.justifyItems === 'stretch' || parentCs?.justifyItems === 'normal' || !parentCs?.justifyItems));
+          if (!stretches) isShrinkToFit = true;
+        } else if (isRowFlexParent && narrowerThanParent && parseFloat(cs.flexGrow || '0') === 0 && (cs.flexBasis === 'auto' || !cs.flexBasis)) {
+          isShrinkToFit = true;
+        }
+      }
+
+      if (isShrinkToFit) {
+        seenShrinkToFit = true;
+      } else if (!seenShrinkToFit || explicitNumericInlineWidth || composerOverflowsEl) {
+        avail = Math.min(avail, Math.max(0, elInner - belowChrome));
+      }
+      prevInner = elInner;
+    }
+
+    if (!Number.isFinite(avail) || avail >= COMPOSER_MIN_WIDTH_TARGET) return null;
+    return Math.max(0, Math.floor(avail));
+  }
   function boxOverlapArea(a, b, pad = 0) {
     if (!a || !b) return 0;
     const ox = Math.max(0, Math.min(a.right, b.right + pad) - Math.max(a.left, b.left - pad));
@@ -2329,7 +2455,7 @@
     const modelSelectorTrigger = () => cached('modelSelectorTrigger', () => findModelTrigger(spec, root, composerSurface()));
     const composerDrawer = composer => {
       const comp = composer === undefined ? composerSurface() : composer;
-      return cachedByArg('composerDrawer', comp, () => findComposerDrawer(spec, comp));
+      return findComposerDrawer(spec, comp);
     };
     const composerGrid = composer => {
       const comp = composer === undefined ? composerSurface() : composer;
@@ -2453,6 +2579,6 @@
     });
   }
   global.ObsidianPrismAdapters = Object.freeze({
-    forHost, contentWidthTarget, computeReadingWidthMetrics, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
+    forHost, contentWidthTarget, computeReadingWidthMetrics, computeComposerMinWidth, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
   });
 })(globalThis);

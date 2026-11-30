@@ -588,9 +588,10 @@ async function checkChatGPTHomeAndWorkWidth(suite) {
   const readResidue = page => page.evaluate(() => ({
     opAttrs: document.documentElement.getAttributeNames().filter(name => name.startsWith('data-op-')),
     ownedCount: document.querySelectorAll('[data-op-owned]').length,
-    surfaceMarks: document.querySelectorAll('[data-op-composer-surface], [data-op-composer-grid], [data-op-composer-compact]').length,
+    surfaceMarks: document.querySelectorAll('[data-op-composer-surface], [data-op-composer-grid], [data-op-composer-compact], [data-op-composer-compact-grid], [data-op-composer-drawer], [data-op-composer-drawer-surface]').length,
     readingWidthVar: document.documentElement.style.getPropertyValue('--op-reading-width'),
-    readingShiftVar: document.documentElement.style.getPropertyValue('--op-reading-shift')
+    readingShiftVar: document.documentElement.style.getPropertyValue('--op-reading-shift'),
+    composerMinWidthVar: document.documentElement.style.getPropertyValue('--op-composer-min-width')
   }));
 
   const verifyEditorTyping = async (page, label) => {
@@ -693,17 +694,21 @@ async function checkChatGPTHomeAndWorkWidth(suite) {
       for (const [offLabel, offPatch] of [['site disable', { enableChatGPT: false }], ['extension disable', { enabled: false }]]) {
         await setPreset(page, 'full');
         await patchConfig(page, offPatch, () => !document.documentElement.hasAttribute('data-op-enabled'));
-        assert.deepEqual(await readResidue(page), { opAttrs: [], ownedCount: 0, surfaceMarks: 0, readingWidthVar: '', readingShiftVar: '' }, `${engine} ${mode.label} ${offLabel}: zero residue`);
+        assert.deepEqual(await readResidue(page), { opAttrs: [], ownedCount: 0, surfaceMarks: 0, readingWidthVar: '', readingShiftVar: '', composerMinWidthVar: '' }, `${engine} ${mode.label} ${offLabel}: zero residue`);
         const restored = await measureNextGen(page);
         assert.ok(Math.abs(restored.composer.width - native.composer.width) <= 1, `${engine} ${mode.label} ${offLabel}: restores native width (${restored.composer.width} vs ${native.composer.width})`);
         assert.ok(restored.centerOffsetPx <= 1.5, `${engine} ${mode.label} ${offLabel}: stays centered (offset ${restored.centerOffsetPx}px)`);
         await patchConfig(page, { enabled: true, enableChatGPT: true, contentWidth: 'full' }, () => document.documentElement.getAttribute('data-op-enabled') === 'true');
       }
 
+      await setPreset(page, 'standard');
+      const stdMinWidthVar = await page.evaluate(() => document.documentElement.style.getPropertyValue('--op-composer-min-width'));
+      assert.equal(stdMinWidthVar, '', `${engine} ${mode.label} standard: zero --op-composer-min-width residue at normal width`);
+
       await setPreset(page, 'full');
       await page.evaluate(() => ObsidianPrismRuntime.stop());
       await settle(page);
-      assert.deepEqual(await readResidue(page), { opAttrs: [], ownedCount: 0, surfaceMarks: 0, readingWidthVar: '', readingShiftVar: '' }, `${engine} ${mode.label} stop(): zero residue`);
+      assert.deepEqual(await readResidue(page), { opAttrs: [], ownedCount: 0, surfaceMarks: 0, readingWidthVar: '', readingShiftVar: '', composerMinWidthVar: '' }, `${engine} ${mode.label} stop(): zero residue`);
       const stopped = await measureNextGen(page);
       assert.ok(Math.abs(stopped.composer.width - native.composer.width) <= 1, `${engine} ${mode.label} stop(): restores native width (${stopped.composer.width} vs ${native.composer.width})`);
       assert.ok(stopped.centerOffsetPx <= 1.5, `${engine} ${mode.label} stop(): stays centered (offset ${stopped.centerOffsetPx}px)`);
@@ -730,6 +735,81 @@ async function checkChatGPTHomeAndWorkWidth(suite) {
     }
     assert.ok(widths[0] < widths[1] && widths[1] < widths[2], `${engine} chatgpt next-gen Home (no data-chatgpt-composer): widens standard < wide < full`);
     assert.deepEqual(errors, []);
+  });
+
+  // v0.4.7 review (#63): Active-thread Work inside [class*="--thread-content-responsive-max-width"] (with turns
+  // and Work Model Capsule, without transcriptContent/Thread Footer) aligns turns & composer symmetrically across
+  // standard/wide/full with zero 18px asymmetric shift.
+  await onLiveFixture(suite, 'chatgpt', { failure: 'chatgpt-active-work-width-failure', initial: { contentWidth: 'standard' } }, async ({ page, errors }) => {
+    await applyChatGPTWorkUtilityDrawer(page, { enabled: true });
+    await page.evaluate(() => {
+      const stage = document.querySelector('.nextgen-home-stage');
+      const heading = stage?.querySelector('.nextgen-home-heading');
+      const sugg = stage?.querySelector('.nextgen-home-suggestions');
+      const form = stage?.querySelector('form[data-composer-placement="home"]');
+      if (heading) heading.remove();
+      if (sugg) sugg.remove();
+      if (form) form.setAttribute('data-composer-placement', 'thread');
+      if (stage) stage.style.justifyContent = 'flex-start';
+
+      const thread = document.createElement('div');
+      thread.className = 'work-active-thread-col';
+      thread.style.cssText = 'width:100%;max-width:var(--thread-content-responsive-max-width,48rem);margin:16px auto 20px;display:flex;flex-direction:column';
+      const turn = document.createElement('div');
+      turn.setAttribute('data-turn-key', 'work-active-turn-1');
+      const md = document.createElement('div');
+      md.setAttribute('data-markdown-text-style', 'assistant-message');
+      const p = document.createElement('p');
+      p.textContent = 'Synthetic active-thread Work reply long enough to span the full responsive reading column cleanly across standard, wide, and full width presets without shifting away from the Work composer.';
+      md.append(p);
+      turn.append(md);
+      thread.append(turn);
+      stage.prepend(thread);
+    });
+
+    await injectExtension(page, suite, { waitFor: '.op-width-toggle' });
+    await settle(page);
+
+    for (const [sizeLabel, applySize] of [
+      ['vp1707', () => page.setViewportSize({ width: 1707, height: 900 })],
+      ['main1280', () => setMainWidth(page, MAIN_SELECTORS.chatgpt, 1280)]
+    ]) {
+      await applySize();
+      await settle(page);
+      const byPreset = {};
+      for (const preset of ['standard', 'wide', 'full']) {
+        await setPreset(page, preset);
+        const m = await page.evaluate(() => {
+          const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; };
+          const p = document.querySelector('.work-active-thread-col [data-markdown-text-style="assistant-message"] > p');
+          const c = document.querySelector('form[data-chatgpt-composer] > [data-composer-layout="multiline"]');
+          return {
+            paragraph: box(p),
+            composer: box(c),
+            compactMarks: document.querySelectorAll('[data-op-composer-compact], [data-op-composer-compact-grid]').length,
+            overflowX: document.documentElement.scrollWidth > window.innerWidth
+          };
+        });
+        byPreset[preset] = m;
+        const label = `${engine} chatgpt active-thread Work ${preset} @${sizeLabel}`;
+        assert.ok(Math.abs(m.composer.width - m.paragraph.width) <= 2, `${label}: composer width (${m.composer.width}) matches active turn width (${m.paragraph.width})`);
+        assert.ok(Math.abs(m.composer.left - m.paragraph.left) <= 2, `${label}: composer left (${m.composer.left}) aligns with active turn left (${m.paragraph.left}) with zero asymmetric shift`);
+        assert.equal(m.compactMarks, 0, `${label}: zero Dots compact marks`);
+        assert.equal(m.overflowX, false, `${label}: zero horizontal overflow`);
+      }
+      assert.ok(
+        byPreset.standard.paragraph.width + MIN_STEP <= byPreset.wide.paragraph.width &&
+        byPreset.wide.paragraph.width + MIN_STEP <= byPreset.full.paragraph.width,
+        `${engine} chatgpt active-thread Work @${sizeLabel}: turns widen standard < wide < full`
+      );
+      assert.ok(
+        byPreset.standard.composer.width + MIN_STEP <= byPreset.wide.composer.width &&
+        byPreset.wide.composer.width + MIN_STEP <= byPreset.full.composer.width,
+        `${engine} chatgpt active-thread Work @${sizeLabel}: composer widens standard < wide < full`
+      );
+    }
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt active-thread Work Content Width Presets: turns & composer widen and align symmetrically across standard/wide/full`);
   });
 }
 
@@ -801,8 +881,121 @@ async function checkComposerInlineSizeGuarantee(suite) {
     assert.ok(narrowStress.cardWidth >= 280 && narrowStress.cardWidth <= narrowStress.colWidth + 0.5, `${engine} two-row narrow shrink-to-fit: card (${narrowStress.cardWidth}) stays >=280px without overflowing 340px column (${narrowStress.colWidth})`);
     assert.ok(narrowStress.cardRight <= narrowStress.colRight + 0.5, `${engine} two-row narrow shrink-to-fit: right edge inside column`);
 
+    // 220px (<280px) constrained column: must NEVER overflow column even under shrink-to-fit, and restores cleanly.
+    await page.evaluate(({ formSel }) => {
+      const form = document.querySelector(formSel);
+      const col = form.parentElement.closest('.nextgen-composer-column');
+      col.style.maxWidth = '220px';
+      window.ObsidianPrismRuntime.refresh();
+    }, { formSel: s.nextGenHomeForm });
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--op-composer-min-width') === '220px', null, { timeout: 3000 });
+    await settle(page);
+    const col220 = await page.evaluate(({ formSel, cardSel }) => {
+      const form = document.querySelector(formSel);
+      const col = form.parentElement.closest('.nextgen-composer-column');
+      const cardRect = document.querySelector(cardSel).getBoundingClientRect();
+      const colRect = col.getBoundingClientRect();
+      return {
+        cardWidth: Math.round(cardRect.width * 10) / 10,
+        colWidth: Math.round(colRect.width * 10) / 10,
+        cardRight: cardRect.right,
+        colRight: colRect.right,
+        minWidthVar: document.documentElement.style.getPropertyValue('--op-composer-min-width'),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth
+      };
+    }, { formSel: s.nextGenHomeForm, cardSel: s.nextGenComposerLayout });
+    assert.equal(col220.minWidthVar, '220px', `${engine} two-row 220px narrow column: --op-composer-min-width computed as 220px`);
+    assert.ok(col220.cardWidth <= col220.colWidth + 0.5, `${engine} two-row 220px narrow column: card (${col220.cardWidth}) never overflows 220px column (${col220.colWidth})`);
+    assert.ok(col220.cardRight <= col220.colRight + 0.5, `${engine} two-row 220px narrow column: right edge stays inside column`);
+    assert.equal(col220.overflowX, false, `${engine} two-row 220px narrow column: zero horizontal overflow`);
+
+    // Restore wide column -> --op-composer-min-width clears and shrink-to-fit card returns to >=280px.
+    await page.evaluate(({ formSel }) => {
+      const form = document.querySelector(formSel);
+      const wrap = form.parentElement;
+      const col = wrap.closest('.nextgen-composer-column');
+      col.style.maxWidth = '';
+      wrap.style.marginRight = '';
+      wrap.style.width = '';
+      window.ObsidianPrismRuntime.refresh();
+    }, { formSel: s.nextGenHomeForm });
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--op-composer-min-width') === '', null, { timeout: 3000 });
+    await settle(page);
+
+    // Sibling right side panel outside <main> at >960px viewport (1020x900: 260px sidebar + 200px main + 560px sibling aside -> 160px column).
+    await page.setViewportSize({ width: 1020, height: 900 });
+    await page.evaluate(() => {
+      const mainCol = document.querySelector('.main-column');
+      const main = document.querySelector('main');
+      mainCol.style.flexDirection = 'row';
+      main.style.minWidth = '0';
+      const siblingAside = document.createElement('aside');
+      siblingAside.id = 'prism-test-sibling-panel';
+      siblingAside.setAttribute('role', 'complementary');
+      siblingAside.setAttribute('aria-label', 'Sibling side panel');
+      siblingAside.style.cssText = 'flex:0 0 560px;width:560px;height:100%;background:#161616';
+      mainCol.append(siblingAside);
+    });
+    await page.waitForFunction(() => {
+      const v = document.documentElement.style.getPropertyValue('--op-composer-min-width');
+      return Boolean(v) && parseFloat(v) <= 165;
+    }, null, { timeout: 3000 });
+    await settle(page);
+    const siblingStress = await page.evaluate(({ cardSel, mainSel }) => {
+      const cardRect = document.querySelector(cardSel).getBoundingClientRect();
+      const mainRect = document.querySelector(mainSel).getBoundingClientRect();
+      const panelRect = document.querySelector('#prism-test-sibling-panel').getBoundingClientRect();
+      return {
+        cardWidth: Math.round(cardRect.width * 10) / 10,
+        cardRight: cardRect.right,
+        mainWidth: Math.round(mainRect.width * 10) / 10,
+        mainRight: mainRect.right,
+        panelLeft: panelRect.left,
+        minWidthVar: document.documentElement.style.getPropertyValue('--op-composer-min-width'),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth
+      };
+    }, { cardSel: s.nextGenComposerLayout, mainSel: s.main });
+    assert.ok(siblingStress.cardRight <= siblingStress.mainRight + 0.5 && siblingStress.cardRight <= siblingStress.panelLeft + 0.5,
+      `${engine} sibling right side panel @1020px: card (${siblingStress.cardWidth}px, right=${siblingStress.cardRight}) stays inside 200px main (${siblingStress.mainRight}) and clears sibling panel (${siblingStress.panelLeft})`);
+    assert.equal(siblingStress.overflowX, false, `${engine} sibling right side panel @1020px: zero horizontal overflow`);
+
+    // Remove sibling panel and verify <=540px narrow viewport (500x900) with open 260px sidebar (main=240px -> 200px column) never overflows.
+    await page.evaluate(() => {
+      document.querySelector('#prism-test-sibling-panel')?.remove();
+      document.querySelector('.main-column').style.flexDirection = '';
+      document.querySelector('main').style.minWidth = '';
+    });
+    await page.setViewportSize({ width: 500, height: 900 });
+    await page.waitForFunction(() => {
+      const v = document.documentElement.style.getPropertyValue('--op-composer-min-width');
+      return Boolean(v) && parseFloat(v) <= 205;
+    }, null, { timeout: 3000 });
+    await settle(page);
+    const vp500Stress = await page.evaluate(({ cardSel, mainSel }) => {
+      const cardRect = document.querySelector(cardSel).getBoundingClientRect();
+      const mainRect = document.querySelector(mainSel).getBoundingClientRect();
+      return {
+        cardWidth: Math.round(cardRect.width * 10) / 10,
+        cardRight: cardRect.right,
+        mainRight: mainRect.right,
+        minWidthVar: document.documentElement.style.getPropertyValue('--op-composer-min-width'),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth
+      };
+    }, { cardSel: s.nextGenComposerLayout, mainSel: s.main });
+    assert.ok(vp500Stress.cardRight <= vp500Stress.mainRight + 0.5, `${engine} 500px viewport with 260px sidebar: card (${vp500Stress.cardWidth}px, right=${vp500Stress.cardRight}) stays inside main (${vp500Stress.mainRight})`);
+    assert.equal(vp500Stress.overflowX, false, `${engine} 500px viewport with 260px sidebar: zero horizontal overflow`);
+
+    // Verify disable & stop() clear --op-composer-min-width even while constrained.
+    await patchConfig(page, { enabled: false }, () => !document.documentElement.hasAttribute('data-op-enabled'));
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--op-composer-min-width')), '', `${engine} narrow viewport disable: clears --op-composer-min-width`);
+    await patchConfig(page, { enabled: true }, () => document.documentElement.getAttribute('data-op-enabled') === 'true');
+    await settle(page);
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await settle(page);
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--op-composer-min-width')), '', `${engine} narrow viewport stop(): clears --op-composer-min-width`);
+
     assert.deepEqual(errors, []);
-    console.log(`PASS ${engine} chatgpt two-row Composer Surface shrink-to-fit guarantee (card=${wideStress.cardWidth}px, editor=${wideStress.editorWidth}px, 340px-col=${narrowStress.cardWidth}px)`);
+    console.log(`PASS ${engine} chatgpt two-row Composer Surface shrink-to-fit & narrow-column guarantee (shrink=${wideStress.cardWidth}px, 340px-col=${narrowStress.cardWidth}px, 220px-col=${col220.cardWidth}px, sibling-panel@1020=${siblingStress.cardWidth}px, vp500=${vp500Stress.cardWidth}px)`);
   });
 
   // 2) Compact mode (Dots single-line) under shrink-to-fit flex-column ancestor.

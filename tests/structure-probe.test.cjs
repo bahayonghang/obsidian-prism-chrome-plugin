@@ -846,8 +846,10 @@ function makeMockDom(hostname, variant = 'default', variantOpts = {}) {
       rect: { x: 399, y: 360, width: 41.3, height: 84 },
       style: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '41.33px', maxWidth: '1081.83px', marginLeft: '0px', marginRight: '960.5px' }
     });
+    const formAttrs = { 'data-composer-placement': 'home', 'data-secret-form': 'Private home form note' };
+    if (!variantOpts.withoutChatGPTComposerAttr) formAttrs['data-chatgpt-composer'] = '';
     const form = create('form', {
-      attrs: { 'data-composer-placement': 'home', 'data-chatgpt-composer': '', 'data-secret-form': 'Private home form note' },
+      attrs: formAttrs,
       rect: { x: 399, y: 360, width: 41.3, height: 84 },
       style: { display: 'block', width: '41.33px', maxWidth: 'none', marginLeft: '0px', marginRight: '0px' }
     });
@@ -921,7 +923,19 @@ function makeMockDom(hostname, variant = 'default', variantOpts = {}) {
       }
       drawerInner.append(drawerSurface);
       drawer.append(drawerInner);
-      layout.append(drawer);
+      if (variantOpts.drawerContentsDepth) {
+        contentsWrap(layout, variantOpts.drawerContentsDepth).append(drawer);
+      } else {
+        layout.append(drawer);
+      }
+    }
+    if (variantOpts.withFormCornerButton) {
+      const formCornerBtn = create('button', {
+        attrs: { type: 'button', 'aria-label': 'Private form corner action' },
+        rect: { x: 1480, y: 840, width: 36, height: 36, left: 1480, top: 840, right: 1516, bottom: 876 },
+        style: { display: 'inline-flex', position: 'fixed' }
+      });
+      form.append(formCornerBtn);
     }
     form.append(layout);
     formParent.append(form);
@@ -1514,6 +1528,23 @@ test('structure probe captures Work Utility drawer geometry, overlap delta, stac
   assert.equal(a.topDeltaPx, 0);
   assert.equal(a.overlapPx, 0);
   assert.equal(a.overlapsCardBottom, false);
+
+  // Parity with src/adapters.js: unwraps display: contents wrappers around Work Utility drawer and excludes
+  // form[data-composer-placement] (even without data-chatgpt-composer) from cornerFloats & composerForm selectors.
+  const contentsWrapped = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'nextgen-home', {
+    withDrawer: true,
+    drawerOverlapPx: 5,
+    drawerContentsDepth: 2,
+    withoutChatGPTComposerAttr: true,
+    withFormCornerButton: true
+  }))));
+  const cw = contentsWrapped.targets.workUtilityDrawer;
+  assert.equal(cw.found, true, 'unwraps display: contents wrappers when probing workUtilityDrawer');
+  assert.equal(cw.overlapPx, 5);
+  assert.equal(cw.buttonCount, 4);
+  assert.equal(contentsWrapped.targets.composerForm.count, 1, 'composerForm matches form[data-composer-placement] without data-chatgpt-composer');
+  assert.equal(contentsWrapped.targets.cornerFloats.count, 0, 'cornerFloats excludes controls inside form[data-composer-placement]');
+  assert.equal(JSON.stringify(contentsWrapped).includes('Private form corner action'), false, 'omits aria-label on form corner button');
 });
 
 function makePNG(width, height, colorType, pixels) {

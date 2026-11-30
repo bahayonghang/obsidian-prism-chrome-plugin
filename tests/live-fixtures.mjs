@@ -286,31 +286,23 @@ function resolveWorkEffort(effort) {
 }
 
 /**
- * Rebuilds the 2026-11-30 ChatGPT Work Mode Model Capsule on chatgpt-live.html (`enabled: false` restores the
- * default single-segment High button): button carries `data-selected-reasoning-effort`, and its direct child
- * `<span>` wraps both an independent `[data-model-selector-label]` (e.g. "GPT-6.2 Sol") and a reasoning effort
- * viewport stacking all 9 `[data-reasoning-effort]` nodes (8 inactive nodes carry `aria-hidden="true"` and inline
- * `opacity: 0; filter: blur(4px)`, 1 active node carries inline `opacity: 1; filter: blur(0px)`).
+ * Shared browser-side helper populating a ChatGPT Work 9-slot `[data-reasoning-effort]` Model Capsule button in place.
+ * Reused by `applyChatGPTWorkModelCapsule` (with original DOM snapshot for restore) and `applyChatGPTNextGenHome`.
  */
-export async function applyChatGPTWorkModelCapsule(page, { enabled = true, modelName = 'GPT-6.2 Sol', effort = 'medium' } = {}) {
+async function populateWorkModelCapsule(page, { modelName = 'GPT-6.2 Sol', effort = 'medium', saveOriginal = false } = {}) {
   const active = resolveWorkEffort(effort);
-  await page.evaluate(({ enabled, modelName, activeKey, efforts, modelSelector }) => {
+  await page.evaluate(({ modelName, activeKey, efforts, modelSelector, saveOriginal }) => {
     const button = document.querySelector(modelSelector);
     if (!button) return;
-    const store = window.__prismWorkModelFixture || (window.__prismWorkModelFixture = {});
-    if (!store.saved) {
-      store.saved = {
-        effortAttr: button.getAttribute('data-selected-reasoning-effort'),
-        children: [...button.childNodes].map(node => node.cloneNode(true))
-      };
+    if (saveOriginal) {
+      const store = window.__prismWorkModelFixture || (window.__prismWorkModelFixture = {});
+      if (!store.saved) {
+        store.saved = {
+          effortAttr: button.getAttribute('data-selected-reasoning-effort'),
+          children: [...button.childNodes].map(node => node.cloneNode(true))
+        };
+      }
     }
-    if (!enabled) {
-      if (store.saved.effortAttr === null) button.removeAttribute('data-selected-reasoning-effort');
-      else button.setAttribute('data-selected-reasoning-effort', store.saved.effortAttr);
-      button.replaceChildren(...store.saved.children.map(node => node.cloneNode(true)));
-      return;
-    }
-
     button.setAttribute('data-selected-reasoning-effort', activeKey);
     const directWrap = document.createElement('span');
     // Non-selector hashed class token used solely to verify probe redaction never leaks hashed classes.
@@ -345,7 +337,31 @@ export async function applyChatGPTWorkModelCapsule(page, { enabled = true, model
 
     directWrap.append(labelEl, viewport);
     button.replaceChildren(directWrap, chevron);
-  }, { enabled, modelName, activeKey: active.key, efforts: CHATGPT_WORK_REASONING_EFFORTS, modelSelector: LIVE_SELECTORS.chatgpt.model });
+  }, { modelName, activeKey: active.key, efforts: CHATGPT_WORK_REASONING_EFFORTS, modelSelector: LIVE_SELECTORS.chatgpt.model, saveOriginal });
+  return active;
+}
+
+/**
+ * Rebuilds the 2026-11-30 ChatGPT Work Mode Model Capsule on chatgpt-live.html (`enabled: false` restores the
+ * default single-segment High button): button carries `data-selected-reasoning-effort`, and its direct child
+ * `<span>` wraps both an independent `[data-model-selector-label]` (e.g. "GPT-6.2 Sol") and a reasoning effort
+ * viewport stacking all 9 `[data-reasoning-effort]` nodes (8 inactive nodes carry `aria-hidden="true"` and inline
+ * `opacity: 0; filter: blur(4px)`, 1 active node carries inline `opacity: 1; filter: blur(0px)`).
+ */
+export async function applyChatGPTWorkModelCapsule(page, { enabled = true, modelName = 'GPT-6.2 Sol', effort = 'medium' } = {}) {
+  if (!enabled) {
+    await page.evaluate(modelSelector => {
+      const button = document.querySelector(modelSelector);
+      const saved = window.__prismWorkModelFixture?.saved;
+      if (!button || !saved) return;
+      if (saved.effortAttr === null) button.removeAttribute('data-selected-reasoning-effort');
+      else button.setAttribute('data-selected-reasoning-effort', saved.effortAttr);
+      button.replaceChildren(...saved.children.map(node => node.cloneNode(true)));
+    }, LIVE_SELECTORS.chatgpt.model);
+    await settle(page);
+    return resolveWorkEffort(effort);
+  }
+  const active = await populateWorkModelCapsule(page, { modelName, effort, saveOriginal: true });
   await settle(page);
   return active;
 }
@@ -577,8 +593,7 @@ export async function applyChatGPTNextGenHome(page, {
   modelName = 'GPT-6.2 Sol',
   effort = 'medium'
 } = {}) {
-  const activeEffort = resolveWorkEffort(effort);
-  await page.evaluate(({ enabled, withChatGPTComposerAttr, workModelCapsule, withWorkDrawer, modelName, activeKey, efforts }) => {
+  await page.evaluate(({ enabled, withChatGPTComposerAttr, withWorkDrawer }) => {
     const main = document.querySelector('main');
     const store = window.__prismNextGenHomeFixture || (window.__prismNextGenHomeFixture = {});
 
@@ -697,36 +712,10 @@ export async function applyChatGPTNextGenHome(page, {
     modelBtn.type = 'button';
     modelBtn.setAttribute('aria-label', 'Select ChatGPT model');
     modelBtn.setAttribute('aria-haspopup', 'menu');
-    if (workModelCapsule) {
-      modelBtn.setAttribute('data-selected-reasoning-effort', activeKey);
-      const directWrap = document.createElement('span');
-      directWrap.className = 'workCapsuleWrap__a8K2m9';
-      const labelEl = document.createElement('span');
-      labelEl.setAttribute('data-model-selector-label', 'true');
-      labelEl.textContent = modelName;
-      const viewport = document.createElement('span');
-      for (const item of efforts) {
-        const slot = document.createElement('span');
-        slot.setAttribute('data-reasoning-effort', item.key);
-        slot.textContent = item.label;
-        if (item.key === activeKey) {
-          slot.style.opacity = '1';
-          slot.style.filter = 'blur(0px)';
-        } else {
-          slot.setAttribute('aria-hidden', 'true');
-          slot.style.opacity = '0';
-          slot.style.filter = 'blur(4px)';
-        }
-        viewport.append(slot);
-      }
-      directWrap.append(labelEl, viewport);
-      modelBtn.append(directWrap, svgEl([{ tag: 'path', attrs: { d: 'm6 9 6 6 6-6' } }]));
-    } else {
-      modelBtn.setAttribute('data-selected-reasoning-effort', 'high');
-      const tier = document.createElement('span');
-      tier.textContent = 'High';
-      modelBtn.append(tier, svgEl([{ tag: 'path', attrs: { d: 'm6 9 6 6 6-6' } }]));
-    }
+    modelBtn.setAttribute('data-selected-reasoning-effort', 'high');
+    const tier = document.createElement('span');
+    tier.textContent = 'High';
+    modelBtn.append(tier, svgEl([{ tag: 'path', attrs: { d: 'm6 9 6 6 6-6' } }]));
 
     const dictateBtn = document.createElement('button');
     dictateBtn.type = 'button';
@@ -830,12 +819,11 @@ export async function applyChatGPTNextGenHome(page, {
   }, {
     enabled,
     withChatGPTComposerAttr,
-    workModelCapsule,
-    withWorkDrawer,
-    modelName,
-    activeKey: activeEffort.key,
-    efforts: CHATGPT_WORK_REASONING_EFFORTS
+    withWorkDrawer
   });
+  if (enabled && workModelCapsule) {
+    await populateWorkModelCapsule(page, { modelName, effort, saveOriginal: false });
+  }
   await settle(page);
 }
 
