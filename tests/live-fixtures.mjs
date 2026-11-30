@@ -48,7 +48,20 @@ export const LIVE_SELECTORS = {
     dotsFooterBackdrop: '.dots-footer-gradient-backdrop',
     dotsCanvasShells: '.dots-canvas-shell',
     dotsBottomWrap: '.dots-composer-bottom-wrap',
-    dotsProfilePanel: 'main aside[role="complementary"]'
+    dotsProfilePanel: 'main aside[role="complementary"]',
+    // v0.4.7 #62 next-gen Home Chat & Work Utility drawer structural selectors (no data-fixture-* or hashed classes).
+    nextGenHomeForm: 'form[data-composer-placement="home"]',
+    nextGenComposerLayout: 'form[data-composer-placement="home"] > [data-composer-layout="multiline"]',
+    nextGenComposerBody: 'form[data-composer-placement="home"] [data-composer-body][data-composer-layout="multiline"]',
+    nextGenComposerGrid: 'form[data-composer-placement="home"] [data-composer-rows="stacked"][data-composer-footer-responsive]',
+    nextGenEditor: 'form[data-composer-placement="home"] [contenteditable="true"][role="textbox"]',
+    nextGenLeading: 'form[data-composer-placement="home"] [data-composer-leading-controls]',
+    nextGenExpansion: 'form[data-composer-placement="home"] [data-composer-expansion-control]',
+    nextGenTrailing: 'form[data-composer-placement="home"] [data-composer-trailing-controls]',
+    workUtilityDrawer: 'form[data-composer-placement="home"] > [data-composer-layout="multiline"] > :has([role="group"])',
+    workUtilityDrawerSurface: 'form[data-composer-placement="home"] > [data-composer-layout="multiline"] [role="group"]',
+    workUtilityMenu: '[role="menu"][aria-label="Choose project"]',
+    workSuggestions: 'main section[aria-label="Suggestions"]'
   },
   gemini: {
     main: MAIN_SELECTORS.gemini,
@@ -537,6 +550,308 @@ export async function toggleChatGPTDotsProfilePanel(page, open) {
   }, { open, panelSelector: LIVE_SELECTORS.chatgpt.dotsProfilePanel });
   await settle(page);
   return result;
+}
+
+/**
+ * Rebuilds the 2026-11-30 v0.4.7 #62 next-gen ChatGPT Home Chat variant on chatgpt-live.html (`enabled: false`
+ * restores the default conversation fixture):
+ * - Home State (zero turns) inside `main [class*="--thread-content-responsive-max-width"]`.
+ * - Vertical flex column grandparent -> multiple `display: contents` wrappers -> vertical flex parent
+ *   (no explicit `width: 100%`, relying on flex `align-items: stretch`) ->
+ *   `form[data-composer-placement="home"][data-chatgpt-composer]` ->
+ *   `[data-composer-layout="multiline"]` (`role="presentation"`, `position: relative; z-index: 10`) ->
+ *   `[data-composer-body][data-composer-layout="multiline"]` ->
+ *   `[data-composer-rows="stacked"][data-composer-footer-responsive]` (`container-type: inline-size`) with
+ *   `[data-composer-leading-controls]`, main editor (no `#prompt-textarea`), `[data-composer-expansion-control]`,
+ *   and `[data-composer-trailing-controls]` (including `Model Capsule`).
+ * - Optionally mounts the Work dual-segment `Model Capsule`, direct-child Utility drawer (`role="group"` toolbar
+ *   with clickable buttons + popup menu trigger, inner wrapper reaching up 20px so the opaque host-grey
+ *   bottom-rounded `0 0 16px 16px` surface sits 4px above card border-box bottom natively / 5px under Prism's
+ *   1px border), and suggestion cards below the drawer.
+ */
+export async function applyChatGPTNextGenHome(page, {
+  enabled = true,
+  withChatGPTComposerAttr = true,
+  workModelCapsule = false,
+  withWorkDrawer = false,
+  modelName = 'GPT-6.2 Sol',
+  effort = 'medium'
+} = {}) {
+  const activeEffort = resolveWorkEffort(effort);
+  await page.evaluate(({ enabled, withChatGPTComposerAttr, workModelCapsule, withWorkDrawer, modelName, activeKey, efforts }) => {
+    const main = document.querySelector('main');
+    const store = window.__prismNextGenHomeFixture || (window.__prismNextGenHomeFixture = {});
+
+    const restore = () => {
+      store.menu?.remove();
+      store.menu = null;
+      if (store.shell?.isConnected && store.composerParent) {
+        store.shell.replaceWith(store.composerParent);
+      } else if (store.shell?.isConnected) {
+        store.shell.remove();
+      }
+      store.shell = null;
+      store.active = false;
+      delete window.__prismWorkDrawerEvents;
+    };
+
+    restore();
+    if (!enabled || !main) return;
+    const composerParent = main.querySelector('.composer-parent');
+    if (!composerParent) return;
+    store.composerParent = composerParent;
+
+    const svgEl = (paths, viewBox = '0 0 24 24') => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', viewBox);
+      svg.setAttribute('aria-hidden', 'true');
+      for (const spec of paths) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', spec.tag);
+        for (const [k, v] of Object.entries(spec.attrs)) node.setAttribute(k, v);
+        svg.append(node);
+      }
+      return svg;
+    };
+
+    const wrapContents = (parent, count, prefix) => {
+      let cur = parent;
+      for (let i = 0; i < count; i++) {
+        const next = document.createElement('div');
+        // Non-selector hashed class token used solely to verify probe redaction never leaks hashed classes.
+        next.className = `nextgen-contents-wrap ${prefix}__a1B2c${i}d9`;
+        cur.append(next);
+        cur = next;
+      }
+      return cur;
+    };
+
+    const shell = document.createElement('div');
+    shell.className = 'nextgen-resp-shell [--thread-content-responsive-max-width:48rem] nextgenRespShell__q8M2z4';
+    const stage = document.createElement('div');
+    stage.className = 'nextgen-home-stage';
+
+    const heading = document.createElement('h1');
+    heading.className = 'nextgen-home-heading';
+    heading.textContent = withWorkDrawer ? 'Work workspace' : 'What can I help with?';
+    stage.append(heading);
+
+    const column = document.createElement('div');
+    column.className = 'nextgen-composer-column';
+    wrapContents(stage, 5, 'stageContents').append(column);
+
+    const flexWrap = document.createElement('div');
+    flexWrap.className = 'flex flex-col nextgen-composer-flex-wrap nextgenFlexWrap__x7K9m2';
+    wrapContents(column, 5, 'colContents').append(flexWrap);
+
+    const form = document.createElement('form');
+    form.setAttribute('data-composer-placement', 'home');
+    if (withChatGPTComposerAttr) form.setAttribute('data-chatgpt-composer', '');
+    form.setAttribute('data-type', 'unified-composer');
+
+    const layout = document.createElement('div');
+    layout.setAttribute('data-composer-layout', 'multiline');
+    layout.setAttribute('data-composer-dark', 'true');
+    layout.setAttribute('role', 'presentation');
+    layout.className = 'nextgenCard__f4N8p2';
+
+    const bodyShell = document.createElement('div');
+    bodyShell.setAttribute('data-composer-body', '');
+    bodyShell.setAttribute('data-composer-layout', 'multiline');
+
+    const grid = document.createElement('div');
+    grid.setAttribute('data-composer-rows', 'stacked');
+    grid.setAttribute('data-composer-footer-responsive', '');
+
+    const leading = document.createElement('div');
+    leading.setAttribute('data-composer-leading-controls', '');
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.setAttribute('aria-label', 'Add files and more');
+    addBtn.append(svgEl([{ tag: 'path', attrs: { d: 'M12 5v14M5 12h14' } }]));
+    leading.append(addBtn);
+
+    const primary = document.createElement('div');
+    primary.className = 'nextgen-composer-primary';
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    editor.setAttribute('role', 'textbox');
+    editor.setAttribute('translate', 'no');
+    editor.className = 'ProseMirror';
+    editor.setAttribute('data-placeholder', 'Ask anything');
+    const p = document.createElement('p');
+    p.setAttribute('data-placeholder', 'Ask anything');
+    p.className = 'placeholder';
+    const br = document.createElement('br');
+    br.className = 'ProseMirror-trailingBreak';
+    p.append(br);
+    editor.append(p);
+    primary.append(editor);
+
+    const expansion = document.createElement('div');
+    expansion.setAttribute('data-composer-expansion-control', '');
+
+    const trailing = document.createElement('div');
+    trailing.setAttribute('data-composer-trailing-controls', '');
+
+    const modelBtn = document.createElement('button');
+    modelBtn.type = 'button';
+    modelBtn.setAttribute('aria-label', 'Select ChatGPT model');
+    modelBtn.setAttribute('aria-haspopup', 'menu');
+    if (workModelCapsule) {
+      modelBtn.setAttribute('data-selected-reasoning-effort', activeKey);
+      const directWrap = document.createElement('span');
+      directWrap.className = 'workCapsuleWrap__a8K2m9';
+      const labelEl = document.createElement('span');
+      labelEl.setAttribute('data-model-selector-label', 'true');
+      labelEl.textContent = modelName;
+      const viewport = document.createElement('span');
+      for (const item of efforts) {
+        const slot = document.createElement('span');
+        slot.setAttribute('data-reasoning-effort', item.key);
+        slot.textContent = item.label;
+        if (item.key === activeKey) {
+          slot.style.opacity = '1';
+          slot.style.filter = 'blur(0px)';
+        } else {
+          slot.setAttribute('aria-hidden', 'true');
+          slot.style.opacity = '0';
+          slot.style.filter = 'blur(4px)';
+        }
+        viewport.append(slot);
+      }
+      directWrap.append(labelEl, viewport);
+      modelBtn.append(directWrap, svgEl([{ tag: 'path', attrs: { d: 'm6 9 6 6 6-6' } }]));
+    } else {
+      modelBtn.setAttribute('data-selected-reasoning-effort', 'high');
+      const tier = document.createElement('span');
+      tier.textContent = 'High';
+      modelBtn.append(tier, svgEl([{ tag: 'path', attrs: { d: 'm6 9 6 6 6-6' } }]));
+    }
+
+    const dictateBtn = document.createElement('button');
+    dictateBtn.type = 'button';
+    dictateBtn.setAttribute('aria-label', 'Dictate');
+    dictateBtn.append(svgEl([
+      { tag: 'rect', attrs: { x: '9', y: '3', width: '6', height: '11', rx: '3' } },
+      { tag: 'path', attrs: { d: 'M5 11a7 7 0 0 0 14 0M12 18v3' } }
+    ]));
+
+    const voiceBtn = document.createElement('button');
+    voiceBtn.type = 'button';
+    voiceBtn.setAttribute('aria-label', 'Start Voice');
+    voiceBtn.setAttribute('data-composer-voice-start', 'true');
+    voiceBtn.append(svgEl([{ tag: 'path', attrs: { d: 'M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4' } }]));
+
+    trailing.append(modelBtn, dictateBtn, voiceBtn);
+    grid.append(leading, primary, expansion, trailing);
+    bodyShell.append(grid);
+    layout.append(bodyShell);
+
+    if (withWorkDrawer) {
+      window.__prismWorkDrawerEvents = [];
+      const drawer = document.createElement('div');
+      drawer.className = 'work-utility-drawer workDrawer__k7M3p9';
+      const drawerInner = document.createElement('div');
+      drawerInner.className = 'work-utility-drawer-inner workDrawerInner__p2Q8w4';
+      const drawerSurface = document.createElement('div');
+      drawerSurface.className = 'work-utility-drawer-surface workDrawerSurface__m5R9n1';
+      drawerSurface.setAttribute('role', 'group');
+      drawerSurface.setAttribute('aria-label', 'Workspace tools');
+
+      const menu = document.createElement('div');
+      menu.className = 'work-utility-menu';
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', 'Choose project');
+      menu.hidden = true;
+      for (const project of ['Project Alpha', 'Project Beta']) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.textContent = project;
+        item.addEventListener('click', () => {
+          window.__prismWorkDrawerEvents.push(`menu:${project}`);
+          menu.hidden = true;
+          projectBtn.setAttribute('aria-expanded', 'false');
+        });
+        menu.append(item);
+      }
+      document.body.append(menu);
+      store.menu = menu;
+
+      const projectBtn = document.createElement('button');
+      projectBtn.type = 'button';
+      projectBtn.setAttribute('aria-haspopup', 'menu');
+      projectBtn.setAttribute('aria-expanded', 'false');
+      projectBtn.textContent = 'Choose project';
+      projectBtn.addEventListener('click', () => {
+        const opening = menu.hidden;
+        if (opening) {
+          const r = projectBtn.getBoundingClientRect();
+          menu.style.left = `${Math.round(r.left)}px`;
+          menu.style.top = `${Math.round(r.bottom + 6)}px`;
+        }
+        menu.hidden = !opening;
+        projectBtn.setAttribute('aria-expanded', String(opening));
+        window.__prismWorkDrawerEvents.push('Choose project');
+      });
+      drawerSurface.append(projectBtn);
+
+      for (const label of ['Files', 'Plugins', 'Open desktop app']) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          window.__prismWorkDrawerEvents.push(label);
+        });
+        drawerSurface.append(btn);
+      }
+      drawerInner.append(drawerSurface);
+      drawer.append(drawerInner);
+      layout.append(drawer);
+
+      const suggestions = document.createElement('section');
+      suggestions.className = 'nextgen-home-suggestions';
+      suggestions.setAttribute('aria-label', 'Suggestions');
+      for (const text of ['Draft weekly summary', 'Review workspace files', 'Compare rollout notes']) {
+        const card = document.createElement('div');
+        card.className = 'nextgen-suggestion-card';
+        card.textContent = text;
+        suggestions.append(card);
+      }
+      stage.append(suggestions);
+    }
+
+    form.append(layout);
+    flexWrap.append(form);
+    shell.append(stage);
+    composerParent.replaceWith(shell);
+    store.shell = shell;
+    store.active = true;
+  }, {
+    enabled,
+    withChatGPTComposerAttr,
+    workModelCapsule,
+    withWorkDrawer,
+    modelName,
+    activeKey: activeEffort.key,
+    efforts: CHATGPT_WORK_REASONING_EFFORTS
+  });
+  await settle(page);
+}
+
+/**
+ * Rebuilds the 2026-11-30 v0.4.7 #62 ChatGPT Work Utility drawer variant on chatgpt-live.html (`enabled: false`
+ * restores the default conversation fixture).
+ */
+export async function applyChatGPTWorkUtilityDrawer(page, { enabled = true, modelName = 'GPT-6.2 Sol', effort = 'medium' } = {}) {
+  await applyChatGPTNextGenHome(page, {
+    enabled,
+    withChatGPTComposerAttr: true,
+    workModelCapsule: true,
+    withWorkDrawer: true,
+    modelName,
+    effort
+  });
 }
 
 /** Sample regions around the Dots Composer Surface for pixel verification of the 78px opaque sibling band & canvas shells. */
@@ -1502,6 +1817,209 @@ async function checkChatGPTDotsViewBaseline(suite) {
   });
 }
 
+/** v0.4.7 #62: Next-gen ChatGPT Home Chat native baseline & probe privacy (without extension). */
+async function checkChatGPTNextGenHomeBaseline(suite) {
+  const { engine, probeSource } = suite;
+  await onLiveFixture({ ...suite, fixtureBridge: undefined }, 'chatgpt', { failure: 'chatgpt-nextgen-home-baseline-failure' }, async ({ page, errors }) => {
+    const originalComposerRect = await page.locator(LIVE_SELECTORS.chatgpt.composer).evaluate(node => node.getBoundingClientRect().toJSON());
+    await applyChatGPTNextGenHome(page, { enabled: true });
+
+    const shape = await page.evaluate(s => {
+      const main = document.querySelector(s.main);
+      const form = document.querySelector(s.nextGenHomeForm);
+      const layout = document.querySelector(s.nextGenComposerLayout);
+      const grid = document.querySelector(s.nextGenComposerGrid);
+      const editor = document.querySelector(s.nextGenEditor);
+      const mainRect = main.getBoundingClientRect();
+      const cardRect = layout.getBoundingClientRect();
+      const layoutCs = getComputedStyle(layout);
+      const gridCs = getComputedStyle(grid);
+      const formParentCs = getComputedStyle(form.parentElement);
+      return {
+        turnsCount: document.querySelectorAll('[data-turn-key], [data-content-search-unit-key], [data-user-message-bubble], [data-markdown-text-style]').length,
+        hasPromptTextareaId: Boolean(document.getElementById('prompt-textarea')),
+        hasChatGPTComposerAttr: form.hasAttribute('data-chatgpt-composer'),
+        placement: form.getAttribute('data-composer-placement'),
+        layoutRole: layout.getAttribute('role'),
+        layoutPosition: layoutCs.position,
+        layoutZIndex: layoutCs.zIndex,
+        gridDisplay: gridCs.display,
+        hasLeading: Boolean(grid.querySelector('[data-composer-leading-controls]')),
+        hasExpansion: Boolean(grid.querySelector('[data-composer-expansion-control]')),
+        hasTrailing: Boolean(grid.querySelector('[data-composer-trailing-controls]')),
+        hasModelCapsule: Boolean(grid.querySelector(s.model)),
+        hasEditor: Boolean(editor),
+        formParentDisplay: formParentCs.display,
+        formParentFlexDirection: formParentCs.flexDirection,
+        cardWidth: Math.round(cardRect.width * 10) / 10,
+        centerOffsetPx: Math.round(Math.abs((cardRect.left + cardRect.width / 2) - (mainRect.left + mainRect.width / 2)) * 10) / 10
+      };
+    }, LIVE_SELECTORS.chatgpt);
+
+    assert.equal(shape.turnsCount, 0, 'next-gen Home baseline: zero conversation turns (Home State)');
+    assert.equal(shape.hasPromptTextareaId, false, 'next-gen Home baseline: no legacy #prompt-textarea id');
+    assert.equal(shape.hasChatGPTComposerAttr, true);
+    assert.equal(shape.placement, 'home');
+    assert.equal(shape.layoutRole, 'presentation');
+    assert.equal(shape.layoutPosition, 'relative');
+    assert.equal(shape.layoutZIndex, '10');
+    assert.equal(shape.gridDisplay, 'grid');
+    assert.equal(shape.hasLeading && shape.hasExpansion && shape.hasTrailing && shape.hasModelCapsule && shape.hasEditor, true, 'next-gen Home baseline: leading, editor, expansion, trailing, and Model Capsule present');
+    assert.equal(shape.formParentDisplay, 'flex');
+    assert.equal(shape.formParentFlexDirection, 'column');
+    near(shape.cardWidth, 768, 1, `${engine} next-gen Home native card width (48rem)`);
+    assert.ok(shape.centerOffsetPx <= 1.5, `${engine} next-gen Home native card horizontally centered in main (offset ${shape.centerOffsetPx}px)`);
+
+    // Probe privacy, full ancestor walk to main, and exact data-op-* invariance on native page.
+    await page.locator(LIVE_SELECTORS.chatgpt.nextGenEditor).click();
+    await page.keyboard.type('PRISM-CANARY-NEXTGEN-7351');
+    const secrets = await probeSecrets(page);
+    assert.ok(secrets.texts.some(t => t.includes('PRISM-CANARY-NEXTGEN-7351')));
+    assert.ok(secrets.ids.length >= 3);
+    const probeResult = await page.evaluate(source => (0, eval)(source), probeSource);
+    const lingeringRootAttrs = await page.evaluate(() => document.documentElement.getAttributeNames().filter(name => name.startsWith('data-op-')));
+    assert.deepEqual(lingeringRootAttrs, [], 'next-gen Home native probe leaves zero data-op-* attributes on <html>');
+    const json = JSON.stringify(probeResult);
+    for (const text of secrets.texts) assert.equal(json.includes(text), false, `next-gen Home probe leaked text "${text.slice(0, 40)}"`);
+    for (const id of secrets.ids) assert.equal(json.includes(id), false, `next-gen Home probe leaked id "${id}"`);
+    for (const leaked of ['prism-live-fixture', 'nextgenRespShell__q8M2z4', 'nextgenFlexWrap__x7K9m2', 'nextgenCard__f4N8p2', 'stageContents__a1B2c0d9', 'colContents__a1B2c0d9']) {
+      assert.equal(json.includes(leaked), false, `next-gen Home probe leaked "${leaked}"`);
+    }
+
+    const chain = probeResult.targets.composerSurfaceAncestors;
+    assert.equal(chain.found, true);
+    assert.equal(chain.reachedMain, true);
+    assert.equal(chain.contentsCount, 10, 'next-gen Home probe captures all 10 display: contents layers');
+    assert.equal(chain.totalCount, 16, 'next-gen Home probe walks all 16 ancestors up to main without truncation');
+    assert.equal(chain.chain[1].style.flexDirection, 'column', 'next-gen Home probe captures vertical flex parent of form');
+    const ab = probeResult.targets.composerWidthAB;
+    assert.equal(ab.found, true);
+    assert.equal(ab.contentWidth, null);
+    assert.deepEqual(ab.compactMarks, { surface: 0, grid: 0 });
+    near(ab.widths.current, 768, 1, 'next-gen Home probe currentWidth');
+    near(ab.widths.composerRestyleOff, 768, 1, 'next-gen Home probe composerRestyleOff');
+    near(ab.widths.extensionOff, 768, 1, 'next-gen Home probe extensionOff');
+    assert.equal(probeResult.targets.workUtilityDrawer.found, false, 'next-gen Home Chat has no Work Utility drawer');
+
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+    await page.keyboard.press('Backspace');
+
+    await applyChatGPTNextGenHome(page, { enabled: false });
+    const restoredRect = await page.locator(LIVE_SELECTORS.chatgpt.composer).evaluate(node => node.getBoundingClientRect().toJSON());
+    assert.deepEqual(restoredRect, originalComposerRect, 'next-gen Home { enabled: false } restores default fixture geometry');
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt next-gen Home Chat native baseline (768px centered, 10 display:contents layers, private probe & A/B invariance)`);
+  });
+}
+
+/** v0.4.7 #62: Next-gen ChatGPT Work Utility drawer native baseline & probe privacy (without extension). */
+async function checkChatGPTWorkUtilityDrawerBaseline(suite) {
+  const { engine, probeSource } = suite;
+  await onLiveFixture({ ...suite, fixtureBridge: undefined }, 'chatgpt', { failure: 'chatgpt-work-drawer-baseline-failure' }, async ({ page, errors }) => {
+    const originalComposerRect = await page.locator(LIVE_SELECTORS.chatgpt.composer).evaluate(node => node.getBoundingClientRect().toJSON());
+    await applyChatGPTWorkUtilityDrawer(page, { enabled: true, modelName: 'GPT-6.2 Sol', effort: 'medium' });
+
+    const shape = await page.evaluate(s => {
+      const main = document.querySelector(s.main);
+      const layout = document.querySelector(s.nextGenComposerLayout);
+      const drawer = document.querySelector(s.workUtilityDrawer);
+      const drawerInner = drawer?.firstElementChild;
+      const surface = document.querySelector(s.workUtilityDrawerSurface);
+      const suggestions = document.querySelector(s.workSuggestions);
+      const buttons = [...surface.querySelectorAll('button')];
+      const mainRect = main.getBoundingClientRect();
+      const cardRect = layout.getBoundingClientRect();
+      const innerRect = drawerInner.getBoundingClientRect();
+      const surfRect = surface.getBoundingClientRect();
+      const suggRect = suggestions.getBoundingClientRect();
+      const drawerCs = getComputedStyle(drawer);
+      const surfCs = getComputedStyle(surface);
+      const slots = [...document.querySelectorAll(s.workEffortSlots)];
+      return {
+        cardWidth: Math.round(cardRect.width * 10) / 10,
+        cardBottom: Math.round(cardRect.bottom * 10) / 10,
+        centerOffsetPx: Math.round(Math.abs((cardRect.left + cardRect.width / 2) - (mainRect.left + mainRect.width / 2)) * 10) / 10,
+        drawerIsDirectChild: drawer.parentElement === layout,
+        drawerPosition: drawerCs.position,
+        drawerZIndex: drawerCs.zIndex,
+        innerReachUpPx: Math.round((cardRect.bottom - innerRect.top) * 10) / 10,
+        surfaceTop: Math.round(surfRect.top * 10) / 10,
+        surfaceBottom: Math.round(surfRect.bottom * 10) / 10,
+        surfaceOverlapPx: Math.round((cardRect.bottom - surfRect.top) * 10) / 10,
+        surfaceBg: surfCs.backgroundColor,
+        surfaceRadius: surfCs.borderRadius,
+        hasRoleGroup: surface.getAttribute('role') === 'group',
+        buttonLabels: buttons.map(b => b.textContent.trim()),
+        minButtonTop: Math.round(Math.min(...buttons.map(b => b.getBoundingClientRect().top)) * 10) / 10,
+        suggestionsTop: Math.round(suggRect.top * 10) / 10,
+        workSlotCount: slots.length,
+        workVisibleSlots: slots.filter(el => parseFloat(getComputedStyle(el).opacity) > 0).length
+      };
+    }, LIVE_SELECTORS.chatgpt);
+
+    near(shape.cardWidth, 768, 1, `${engine} Work drawer native card width`);
+    assert.ok(shape.centerOffsetPx <= 1.5, `${engine} Work drawer native card centered in main`);
+    assert.equal(shape.drawerIsDirectChild, true, 'Work drawer is a direct child of [data-composer-layout]');
+    assert.equal(shape.drawerPosition, 'absolute');
+    assert.equal(shape.drawerZIndex, '0');
+    near(shape.innerReachUpPx, 20, 1, 'Work drawer inner wrapper reaches up 20px');
+    near(shape.surfaceOverlapPx, 4, 1, 'Work drawer surface top sits 4px above borderless native card bottom');
+    assert.equal(shape.surfaceBg, 'rgb(47, 47, 47)', 'Work drawer surface paints opaque host grey');
+    assert.equal(shape.surfaceRadius, '0px 0px 16px 16px', 'Work drawer surface uses 0 0 16px 16px bottom radii');
+    assert.equal(shape.hasRoleGroup, true);
+    assert.deepEqual(shape.buttonLabels, ['Choose project', 'Files', 'Plugins', 'Open desktop app']);
+    assert.ok(shape.surfaceBottom >= shape.cardBottom + 36, 'Work drawer extends visibly below card');
+    assert.ok(shape.minButtonTop >= shape.cardBottom + 4, 'Work drawer buttons sit cleanly below card bottom');
+    assert.ok(shape.suggestionsTop >= shape.surfaceBottom + 8, 'Suggestion cards sit cleanly below Work drawer with zero overlap');
+    assert.equal(shape.workSlotCount, 9);
+    assert.equal(shape.workVisibleSlots, 1);
+
+    // Interactive baseline: drawer buttons and popup menu work natively.
+    await page.locator(`${LIVE_SELECTORS.chatgpt.workUtilityDrawerSurface} button`, { hasText: 'Choose project' }).click();
+    assert.equal(await page.locator(LIVE_SELECTORS.chatgpt.workUtilityMenu).isVisible(), true, 'Choose project opens popup menu');
+    await page.locator(`${LIVE_SELECTORS.chatgpt.workUtilityMenu} button`, { hasText: 'Project Alpha' }).click();
+    assert.equal(await page.locator(LIVE_SELECTORS.chatgpt.workUtilityMenu).isVisible(), false, 'Selecting menu item closes popup menu');
+    await page.locator(`${LIVE_SELECTORS.chatgpt.workUtilityDrawerSurface} button`, { hasText: 'Files' }).click();
+    const events = await page.evaluate(() => window.__prismWorkDrawerEvents);
+    assert.deepEqual(events, ['Choose project', 'menu:Project Alpha', 'Files']);
+
+    // Probe privacy & Work Utility drawer geometry/stacking report.
+    await page.locator(LIVE_SELECTORS.chatgpt.nextGenEditor).click();
+    await page.keyboard.type('PRISM-CANARY-WORKDRAWER-7351');
+    const secrets = await probeSecrets(page);
+    assert.ok(secrets.texts.some(t => t.includes('PRISM-CANARY-WORKDRAWER-7351')));
+    const probeResult = await page.evaluate(source => (0, eval)(source), probeSource);
+    const lingeringRootAttrs = await page.evaluate(() => document.documentElement.getAttributeNames().filter(name => name.startsWith('data-op-')));
+    assert.deepEqual(lingeringRootAttrs, [], 'Work drawer native probe leaves zero data-op-* attributes on <html>');
+    const json = JSON.stringify(probeResult);
+    for (const text of secrets.texts) assert.equal(json.includes(text), false, `Work drawer probe leaked text "${text.slice(0, 40)}"`);
+    for (const id of secrets.ids) assert.equal(json.includes(id), false, `Work drawer probe leaked id "${id}"`);
+    for (const leaked of ['prism-live-fixture', 'workDrawer__k7M3p9', 'workDrawerInner__p2Q8w4', 'workDrawerSurface__m5R9n1', 'workCapsuleWrap__a8K2m9', 'Workspace tools', 'Choose project', 'Open desktop app', 'Draft weekly summary', 'GPT-6.2 Sol']) {
+      assert.equal(json.includes(leaked), false, `Work drawer probe leaked "${leaked}"`);
+    }
+
+    const d = probeResult.targets.workUtilityDrawer;
+    assert.equal(d.found, true);
+    assert.equal(d.position, 'absolute');
+    assert.equal(d.zIndex, '0');
+    assert.equal(d.hasRoleGroup, true);
+    assert.equal(d.buttonCount, 4);
+    near(d.overlapPx, 4, 1, 'Work drawer native probe overlapPx');
+    near(d.topDeltaPx, -4, 1, 'Work drawer native probe topDeltaPx');
+    assert.equal(d.overlapsCardBottom, true);
+
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+    await page.keyboard.press('Backspace');
+
+    await applyChatGPTWorkUtilityDrawer(page, { enabled: false });
+    assert.equal(await page.locator(LIVE_SELECTORS.chatgpt.workUtilityMenu).count(), 0, 'Work drawer { enabled: false } removes popup menu');
+    const restoredRect = await page.locator(LIVE_SELECTORS.chatgpt.composer).evaluate(node => node.getBoundingClientRect().toJSON());
+    assert.deepEqual(restoredRect, originalComposerRect, 'Work drawer { enabled: false } restores default fixture geometry');
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Work Utility drawer native baseline (768px card, 20px reach-up / 4px lip, clickable toolbar & menu, suggestions clear, private probe)`);
+  });
+}
+
 /** Native baselines on the probe-derived fixtures, measured without the extension, plus probe privacy. */
 export async function checkLiveFixtureBaselines(suite) {
   const { engine, probeSource, artifacts } = suite;
@@ -1528,4 +2046,6 @@ export async function checkLiveFixtureBaselines(suite) {
   await checkChatGPTThreadFooterBaseline(suite);
   await checkChatGPTWorkModelCapsuleBaseline(suite);
   await checkChatGPTDotsViewBaseline(suite);
+  await checkChatGPTNextGenHomeBaseline(suite);
+  await checkChatGPTWorkUtilityDrawerBaseline(suite);
 }

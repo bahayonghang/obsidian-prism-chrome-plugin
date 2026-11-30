@@ -174,8 +174,10 @@ function makeMockDom(hostname, variant = 'default', variantOpts = {}) {
       pseudos: opts.pseudos || {},
       getAttributeNames: () => [...attrs.keys()],
       getAttribute: name => (name === 'class' && el.classList.length ? el.classList.join(' ') : (attrs.get(name) ?? null)),
+      setAttribute: (name, value) => { attrs.set(name, String(value)); },
+      removeAttribute: name => { attrs.delete(name); },
       hasAttribute: name => (name === 'class' && el.classList.length > 0) || attrs.has(name),
-      getBoundingClientRect: () => ({ ...el.rect }),
+      getBoundingClientRect: () => (typeof opts.getRect === 'function' ? opts.getRect(el) : { ...el.rect }),
       contains: other => { for (let c = other; c; c = c.parentElement) if (c === el) return true; return false; },
       matches: sel => matchSelector(el, sel),
       closest: sel => { for (let c = el; c; c = c.parentElement) if (matchSelector(c, sel)) return c; return null; },
@@ -200,7 +202,7 @@ function makeMockDom(hostname, variant = 'default', variantOpts = {}) {
     return el;
   }
 
-  const html = create('html');
+  const html = create('html', { attrs: variantOpts.rootAttrs || {} });
   const body = create('body');
   html.append(body);
   if (hostname === 'chatgpt.com' && variant === 'deep-footer') {
@@ -801,6 +803,134 @@ function makeMockDom(hostname, variant = 'default', variantOpts = {}) {
       ]
     }];
   }
+  if (hostname === 'chatgpt.com' && variant === 'nextgen-home') {
+    const main = create('main', {
+      attrs: { id: 'main-nextgen-99999' },
+      rect: { x: 260, y: 0, width: 1280, height: 900, left: 260, top: 0, right: 1540, bottom: 900 },
+      style: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '1280px', maxWidth: 'none', marginLeft: '0px', marginRight: '0px', position: 'relative' }
+    });
+    const respShell = create('div', {
+      classes: ['[--thread-content-responsive-max-width:48rem]', 'homeShell__q8M2z4', '[--secret-home:68f0c2a1-4d3b-4e8a-9c71-2b5e8f0a6d13]'],
+      rect: { x: 260, y: 0, width: 1280, height: 900 },
+      style: {
+        display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '1280px', maxWidth: 'none',
+        marginLeft: '0px', marginRight: '0px', '--thread-content-responsive-max-width': '48rem'
+      }
+    });
+    const homeStage = create('div', {
+      classes: ['nextgen-home-stage'],
+      rect: { x: 260, y: 52, width: 1280, height: 848 },
+      style: { display: 'flex', flexDirection: 'column', alignItems: 'center', width: '1280px', maxWidth: 'none', marginLeft: '0px', marginRight: '0px' }
+    });
+    const contentsWrap = (parent, count) => {
+      let cur = parent;
+      for (let i = 0; i < count; i++) {
+        const next = create('div', {
+          classes: [`contentsWrap__a1B2c${i}d9`],
+          rect: { x: 0, y: 0, width: 0, height: 0 },
+          style: { display: 'contents', flexDirection: 'row', alignItems: 'normal', width: 'auto', maxWidth: 'none', marginLeft: '0px', marginRight: '0px' }
+        });
+        cur.append(next);
+        cur = next;
+      }
+      return cur;
+    };
+    const grandparent = create('div', {
+      classes: ['nextgen-composer-column'],
+      rect: { x: 399, y: 360, width: 1001.8, height: 120 },
+      style: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '1001.83px', maxWidth: '1001.83px', marginLeft: '139.1px', marginRight: '139.1px' }
+    });
+    const formParent = create('div', {
+      classes: ['flex', 'flex-col', 'homeWrap__x7K9m2'],
+      attrs: { 'data-secret-home-wrap': 'Private home wrapper note' },
+      rect: { x: 399, y: 360, width: 41.3, height: 84 },
+      style: { display: 'flex', flexDirection: 'column', alignItems: 'stretch', width: '41.33px', maxWidth: '1081.83px', marginLeft: '0px', marginRight: '960.5px' }
+    });
+    const form = create('form', {
+      attrs: { 'data-composer-placement': 'home', 'data-chatgpt-composer': '', 'data-secret-form': 'Private home form note' },
+      rect: { x: 399, y: 360, width: 41.3, height: 84 },
+      style: { display: 'block', width: '41.33px', maxWidth: 'none', marginLeft: '0px', marginRight: '0px' }
+    });
+    const compactSurfaceAttr = variantOpts.compactMarks ? { 'data-op-composer-compact': 'true' } : {};
+    const compactGridAttr = variantOpts.compactMarks ? { 'data-op-composer-compact-grid': 'true' } : {};
+    const layout = create('div', {
+      attrs: { 'data-composer-layout': 'multiline', role: 'presentation', 'data-op-composer-surface': 'true', ...compactSurfaceAttr },
+      classes: ['nextgenCard__f4N8p2'],
+      rect: { x: 399, y: 360, width: 41.3, height: 84, left: 399, top: 360, right: 440.3, bottom: 444 },
+      style: { display: 'block', position: 'relative', zIndex: '10', width: '41.33px', maxWidth: 'none', marginLeft: '0px', marginRight: '0px', borderBottomWidth: '1px' },
+      getRect: () => {
+        if (variantOpts.throwOnAB && html.getAttribute('data-op-composer') === 'false') {
+          throw new Error('simulated A/B reflow failure');
+        }
+        const enabledVal = html.getAttribute('data-op-enabled');
+        const composerVal = html.getAttribute('data-op-composer');
+        let w = 768;
+        if (enabledVal === 'true' && composerVal === 'true') w = 41.33;
+        else if (enabledVal === 'true' && composerVal === 'false') w = 16;
+        return { x: 399, y: 360, left: 399, top: 360, width: w, height: 84, right: 399 + w, bottom: 444 };
+      }
+    });
+    const grid = create('div', {
+      attrs: { 'data-composer-rows': 'stacked', 'data-composer-footer-responsive': '', ...compactGridAttr },
+      style: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)' }
+    });
+    const leading = create('div', { attrs: { 'data-composer-leading-controls': '' } });
+    const addBtn = create('button', { attrs: { type: 'button', 'aria-label': 'Add files and more' } });
+    leading.append(addBtn);
+    const primary = create('div', { classes: ['nextgen-composer-primary'] });
+    const editor = create('div', { attrs: { contenteditable: 'true', role: 'textbox', 'data-placeholder': 'Ask anything private' }, contentEditable: true });
+    primary.append(editor);
+    const expansion = create('div', { attrs: { 'data-composer-expansion-control': '' } });
+    const trailing = create('div', { attrs: { 'data-composer-trailing-controls': '' } });
+    const modelBtn = create('button', { attrs: { type: 'button', 'aria-label': 'Select ChatGPT model', 'data-selected-reasoning-effort': 'high' } });
+    trailing.append(modelBtn);
+    grid.append(leading, primary, expansion, trailing);
+    layout.append(grid);
+    if (variantOpts.withDrawer) {
+      const overlap = variantOpts.drawerOverlapPx ?? 5;
+      const drawer = create('div', {
+        attrs: { id: 'work-drawer-88123', 'data-secret-drawer': 'Private drawer metadata' },
+        classes: ['work-utility-drawer', 'workDrawer__k7M3p9'],
+        rect: { x: 399, y: 443, width: 768, height: 42, left: 399, top: 443, right: 1167, bottom: 485 },
+        style: { display: 'block', position: 'absolute', zIndex: '0', top: '100%' }
+      });
+      const drawerInner = create('div', {
+        classes: ['work-utility-drawer-inner', 'drawerInner__p2Q8w4'],
+        rect: { x: 399, y: 423, width: 768, height: 62, left: 399, top: 423, right: 1167, bottom: 485 },
+        style: { display: 'block', marginTop: '-20px', paddingTop: '16px', backgroundColor: 'rgba(0, 0, 0, 0)' }
+      });
+      const surfaceTop = 444 - overlap;
+      const drawerSurface = create('div', {
+        attrs: { role: 'group', 'aria-label': 'Private workspace tools', 'data-secret-surface': 'Secret surface note' },
+        classes: ['work-utility-drawer-surface', 'drawerSurface__m5R9n1'],
+        rect: { x: 399, y: surfaceTop, width: 768, height: 46, left: 399, top: surfaceTop, right: 1167, bottom: surfaceTop + 46 },
+        style: {
+          display: 'flex', position: 'relative', zIndex: 'auto',
+          backgroundColor: 'rgb(47, 47, 47)',
+          borderRadius: '0px 0px 16px 16px',
+          borderTopWidth: '0px', borderBottomWidth: '0px'
+        }
+      });
+      for (const label of ['Choose project private', 'Files private', 'Plugins private', 'Open desktop app private']) {
+        const btn = create('button', {
+          attrs: { type: 'button', 'aria-label': label },
+          rect: { x: 410, y: surfaceTop + 10, width: 110, height: 28 },
+          style: { display: 'inline-flex', backgroundColor: 'rgba(0, 0, 0, 0)' }
+        });
+        drawerSurface.append(btn);
+      }
+      drawerInner.append(drawerSurface);
+      drawer.append(drawerInner);
+      layout.append(drawer);
+    }
+    form.append(layout);
+    formParent.append(form);
+    contentsWrap(grandparent, 5).append(formParent);
+    contentsWrap(homeStage, 5).append(grandparent);
+    respShell.append(homeStage);
+    main.append(respShell);
+    body.append(main);
+  }
   const document = {
     documentElement: html,
     body,
@@ -1191,6 +1321,199 @@ test('structure probe samples ChatGPT Dots border @layer cascade, sibling gradie
   assert.equal(restored.targets.dotsView.composerBorder.hasVisibleBorder, true, 'reports visible border once earlier @layer wins');
   assert.deepEqual(restored.targets.dotsView.composerBorder.cascade.declaredLayers, ['op-composer-border', 'components']);
   assert.equal(restored.targets.dotsView.composerBorder.cascade.layeredZeroBorderActive, false, 'layeredZeroBorderActive flips false when 1px border is visible');
+});
+
+test('structure probe walks full Composer Surface ancestor chain to main including all display: contents layers privately', () => {
+  const vm = require('node:vm');
+  const probeSource = fs.readFileSync(path.join(ROOT, PROBE), 'utf8');
+  const result = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'nextgen-home', {
+    rootAttrs: { 'data-op-enabled': 'true', 'data-op-composer': 'true', 'data-op-home': 'true', 'data-op-content-width': 'wide' }
+  }))));
+  const json = JSON.stringify(result);
+  for (const secret of [
+    'main-nextgen-99999',
+    'homeShell__q8M2z4',
+    'homeWrap__x7K9m2',
+    'nextgenCard__f4N8p2',
+    'contentsWrap__a1B2c0d9',
+    '68f0c2a1-4d3b-4e8a-9c71-2b5e8f0a6d13',
+    'Private home wrapper note',
+    'Private home form note',
+    'Ask anything private',
+    'Add files and more',
+    'Select ChatGPT model',
+    'secret-conversation-id'
+  ]) {
+    assert.equal(json.includes(secret), false, `next-gen home probe omits "${secret}"`);
+  }
+
+  const chain = result.targets.composerSurfaceAncestors;
+  assert.ok(chain && chain.found, 'captures composerSurfaceAncestors');
+  assert.equal(chain.reachedMain, true, 'walks all the way up to main without depth truncation');
+  assert.equal(chain.totalCount, 16, 'captures all 16 ancestors (> 12) from Composer Surface through main');
+  assert.equal(chain.chain.length, 16, 'does not truncate ancestor chain at depth 12 or SAMPLE_LIMIT');
+  assert.equal(chain.contentsCount, 10, 'captures all 10 display: contents layers');
+  assert.equal(chain.nonContentsCount, 6, 'counts 6 non-contents layout layers');
+  assert.equal(chain.chain[chain.chain.length - 1].tag, 'main', 'ends chain at main');
+
+  const formNode = chain.chain[0];
+  assert.equal(formNode.tag, 'form');
+  assert.equal(formNode.data['data-composer-placement'], 'home');
+
+  const flexWrap = chain.chain[1];
+  assert.equal(flexWrap.isContents, false);
+  assert.equal(flexWrap.style.display, 'flex');
+  assert.equal(flexWrap.style.flexDirection, 'column');
+  assert.equal(flexWrap.style.alignItems, 'stretch');
+  assert.equal(flexWrap.style.width, '41.33px');
+  assert.equal(flexWrap.style.maxWidth, '1081.83px');
+  assert.equal(flexWrap.style.marginLeft, '0px');
+  assert.equal(flexWrap.style.marginRight, '960.5px');
+  assert.ok(flexWrap.classes.includes('[id]'), 'redacts hashed class on flex wrapper');
+
+  const firstContents = chain.chain[2];
+  assert.equal(firstContents.isContents, true);
+  assert.equal(firstContents.style.display, 'contents');
+
+  const grandparent = chain.chain.find(entry => entry.classes.includes('nextgen-composer-column'));
+  assert.ok(grandparent, 'captures vertical flex grandparent beyond display: contents layers');
+  assert.equal(grandparent.style.flexDirection, 'column');
+  assert.equal(grandparent.style.width, '1001.83px');
+  assert.equal(grandparent.style.maxWidth, '1001.83px');
+});
+
+test('structure probe captures data-op-content-width, compact marks, and same-frame reversible A/B widths with exact data-op-* restoration', () => {
+  const vm = require('node:vm');
+  const probeSource = fs.readFileSync(path.join(ROOT, PROBE), 'utf8');
+  const snapshotDataOpAttrs = dom => {
+    const html = dom.document.documentElement;
+    return Object.fromEntries(
+      html.getAttributeNames()
+        .filter(name => name.startsWith('data-op-'))
+        .sort()
+        .map(name => [name, html.getAttribute(name)])
+    );
+  };
+
+  // Case 1: Active extension with wide preset, 0 compact marks, collapsed width recovering on extensionOff.
+  const activeDom = makeMockDom('chatgpt.com', 'nextgen-home', {
+    rootAttrs: {
+      'data-op-enabled': 'true',
+      'data-op-composer': 'true',
+      'data-op-home': 'true',
+      'data-op-content-width': 'wide',
+      'data-op-effective-palette': 'obsidian'
+    }
+  });
+  const activeBefore = snapshotDataOpAttrs(activeDom);
+  const activeRes = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, activeDom)));
+  assert.deepEqual(snapshotDataOpAttrs(activeDom), activeBefore, 'active extension: every data-op-* attribute on html is identical after A/B');
+
+  const ab = activeRes.targets.composerWidthAB;
+  assert.ok(ab && ab.found, 'captures composerWidthAB');
+  assert.equal(ab.contentWidth, 'wide');
+  assert.equal(ab.enabled, 'true');
+  assert.equal(ab.composerRestyle, 'true');
+  assert.equal(ab.home, 'true');
+  assert.deepEqual(ab.compactMarks, { surface: 0, grid: 0 }, 'counts 0 compact marks on Home Chat');
+  assert.deepEqual(ab.widths, { current: 41.3, composerRestyleOff: 16, extensionOff: 768 }, 'captures current, composerRestyleOff, and extensionOff widths');
+
+  // Case 2: Un-extended native page (no data-op-* attributes present before probe) leaves zero attributes afterward.
+  const nativeDom = makeMockDom('chatgpt.com', 'nextgen-home', { rootAttrs: {} });
+  const nativeBefore = snapshotDataOpAttrs(nativeDom);
+  assert.deepEqual(nativeBefore, {});
+  const nativeRes = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, nativeDom)));
+  assert.deepEqual(snapshotDataOpAttrs(nativeDom), {}, 'native page: absent data-op-* attributes are removed in finally (not left as "false")');
+  assert.equal(nativeRes.targets.composerWidthAB.contentWidth, null);
+  assert.equal(nativeRes.targets.composerWidthAB.enabled, null);
+  assert.equal(nativeRes.targets.composerWidthAB.composerRestyle, null);
+  assert.deepEqual(nativeRes.targets.composerWidthAB.widths, { current: 768, composerRestyleOff: 768, extensionOff: 768 });
+
+  // Case 3: Partial attributes (data-op-enabled present, data-op-composer absent) + compact marks counted.
+  const partialDom = makeMockDom('chatgpt.com', 'nextgen-home', {
+    rootAttrs: { 'data-op-enabled': 'true', 'data-op-content-width': 'full' },
+    compactMarks: true
+  });
+  const partialBefore = snapshotDataOpAttrs(partialDom);
+  const partialRes = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, partialDom)));
+  assert.deepEqual(snapshotDataOpAttrs(partialDom), partialBefore, 'partial attributes: existing kept identically, absent removed');
+  assert.equal(partialDom.document.documentElement.hasAttribute('data-op-composer'), false);
+  assert.equal(partialRes.targets.composerWidthAB.contentWidth, 'full');
+  assert.deepEqual(partialRes.targets.composerWidthAB.compactMarks, { surface: 1, grid: 1 }, 'counts compact surface & grid marks');
+
+  // Case 4: Even if reflow throws midway through A/B, finally still restores every data-op-* attribute identically.
+  const throwDom = makeMockDom('chatgpt.com', 'nextgen-home', {
+    rootAttrs: { 'data-op-enabled': 'true', 'data-op-composer': 'true', 'data-op-content-width': 'wide' },
+    throwOnAB: true
+  });
+  const throwBefore = snapshotDataOpAttrs(throwDom);
+  const throwRes = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, throwDom)));
+  assert.deepEqual(snapshotDataOpAttrs(throwDom), throwBefore, 'finally restores exact data-op-* attributes even when A/B throws');
+  assert.equal(throwRes.targets.composerWidthAB.error, 'Error');
+});
+
+test('structure probe captures Work Utility drawer geometry, overlap delta, stacking relation, and redacts drawer secrets', () => {
+  const vm = require('node:vm');
+  const probeSource = fs.readFileSync(path.join(ROOT, PROBE), 'utf8');
+
+  // Absent when no Work Utility drawer exists.
+  const noDrawer = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'nextgen-home', { withDrawer: false }))));
+  assert.equal(noDrawer.targets.workUtilityDrawer.found, false);
+
+  // Overlapping Work Utility drawer (5px above card bottom).
+  const overlapping = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'nextgen-home', {
+    withDrawer: true,
+    drawerOverlapPx: 5
+  }))));
+  const json = JSON.stringify(overlapping);
+  for (const secret of [
+    'work-drawer-88123',
+    'Private drawer metadata',
+    'Private workspace tools',
+    'Secret surface note',
+    'Choose project private',
+    'Files private',
+    'Plugins private',
+    'Open desktop app private',
+    'workDrawer__k7M3p9',
+    'drawerInner__p2Q8w4',
+    'drawerSurface__m5R9n1'
+  ]) {
+    assert.equal(json.includes(secret), false, `Work drawer probe omits "${secret}"`);
+  }
+
+  const d = overlapping.targets.workUtilityDrawer;
+  assert.equal(d.found, true);
+  assert.equal(d.cardBottom, 444);
+  assert.equal(d.cardPosition, 'relative');
+  assert.equal(d.cardZIndex, '10');
+  assert.equal(d.cardBorderBottomWidth, '1px');
+  assert.equal(d.drawerSurfaceTop, 439);
+  assert.equal(d.topDeltaPx, -5);
+  assert.equal(d.overlapPx, 5);
+  assert.equal(d.overlapsCardBottom, true);
+  assert.equal(d.position, 'absolute');
+  assert.equal(d.zIndex, '0');
+  assert.equal(d.top, '100%');
+  assert.equal(d.hasRoleGroup, true);
+  assert.equal(d.buttonCount, 4);
+  assert.equal(d.drawerSurface.role, 'group');
+  assert.equal(d.drawerSurface.style.backgroundColor, 'rgb(47, 47, 47)');
+  assert.equal(d.drawerSurface.style.borderRadius, '0px 0px 16px 16px');
+  assert.ok(d.drawer.classes.includes('[id]'), 'redacts hashed class on drawer wrapper');
+  assert.ok(d.drawerSurface.classes.includes('[id]'), 'redacts hashed class on drawer surface');
+
+  // Aligned (zero overlap) drawer reports topDeltaPx >= 0, overlapPx === 0, overlapsCardBottom === false.
+  const aligned = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'nextgen-home', {
+    withDrawer: true,
+    drawerOverlapPx: 0
+  }))));
+  const a = aligned.targets.workUtilityDrawer;
+  assert.equal(a.found, true);
+  assert.equal(a.drawerSurfaceTop, 444);
+  assert.equal(a.topDeltaPx, 0);
+  assert.equal(a.overlapPx, 0);
+  assert.equal(a.overlapsCardBottom, false);
 });
 
 function makePNG(width, height, colorType, pixels) {
