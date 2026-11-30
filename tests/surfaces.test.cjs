@@ -2592,3 +2592,37 @@ test('v0.4.5 review: syncRail clears dirtyRailTurns independently even when cont
 
   ctx.runtime.stop();
 });
+
+test('v0.4.6 #58: MutationObserver watches data-selected-reasoning-effort so Work effort switches update Context Vial cleanly with ADR-0002 invariants', async () => {
+  let currentLabel = 'GPT-6.2 Sol Medium';
+  const ctx = createRuntimeDom({ language: 'en-US', contextWindowTokens: 'auto' }, {
+    host: 'chatgpt',
+    modelLabel: currentLabel
+  });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const e = Object.fromEntries(ctx.elements);
+  const bodyObserver = ctx.observers[0];
+  const latestObserve = bodyObserver.calls[bodyObserver.calls.length - 1];
+  assert.equal(
+    latestObserve.opts.attributeFilter.includes('data-selected-reasoning-effort'),
+    true,
+    'MutationObserver attributeFilter must observe data-selected-reasoning-effort for Work effort switches'
+  );
+
+  const summary = ctx.body.querySelector('.op-vial-summary');
+  const details = ctx.body.querySelector('.op-vial-details');
+  const detailsText = () => details.children.map(n => n.textContent).join(' | ');
+  assert.match(summary.textContent, /^≈ \d+ \/ 128\.0K\?$/);
+  assert.equal(detailsText().includes('GPT-6.2 Sol Medium'), true, detailsText());
+
+  // Switch reasoning effort attribute only -> Context Vial refreshes to High (400K matched)
+  currentLabel = 'GPT-6.2 Sol High';
+  ctx.setModel(currentLabel);
+  bodyObserver.cb([{ type: 'attributes', attributeName: 'data-selected-reasoning-effort', target: e.modelBtn, addedNodes: [], removedNodes: [] }]);
+  await new Promise(resolve => setTimeout(resolve, 210));
+  assert.match(summary.textContent, /^≈ \d+ \/ 400\.0K$/);
+  assert.equal(detailsText().includes('Auto-matched'), true, detailsText());
+  assert.equal(detailsText().includes('GPT-6.2 Sol High'), true, detailsText());
+
+  ctx.runtime.stop();
+});

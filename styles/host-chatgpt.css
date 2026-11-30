@@ -233,7 +233,17 @@ html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:no
   flex: 0 1 auto !important;
   min-width: 0 !important;
 }
-html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] > div > span:last-of-type:not(:first-child):not(:has(svg)) {
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] [data-model-selector-label] {
+  color: inherit !important;
+  font-weight: 500 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] [data-reasoning-effort],
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"]:has([data-model-selector-label]):not(:has([data-reasoning-effort])) > :is(div, span):not(:has(> svg:only-child)) > span:last-of-type:not([data-model-selector-label]):not([aria-hidden="true"]):not(:has(svg)),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"][data-selected-reasoning-effort]:not(:has([data-model-selector-label], [data-reasoning-effort])) > span:not(:has(svg, mat-icon, .mat-icon)):not([aria-hidden="true"]) {
+  color: var(--op-accent) !important;
+  font-weight: 600 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] > div > span:last-of-type:not(:first-child):not([data-model-selector-label]):not([data-reasoning-effort]):not([aria-hidden="true"]):not(:has(svg, [data-reasoning-effort])) {
   color: var(--op-accent) !important;
   font-weight: 600 !important;
   opacity: 1 !important;

@@ -2014,7 +2014,7 @@
       observedBody=document.body;
       observerCapturesOldValue = Boolean(cfg.streamChoreography && motionAllowed());
       if(observedBody) {
-        observer.observe(observedBody,{childList:true,subtree:true,characterData:true,characterDataOldValue:observerCapturesOldValue,attributes:true,attributeFilter:['hidden','open','class','aria-hidden','aria-expanded','aria-current','aria-selected','data-active','data-is-streaming']});
+        observer.observe(observedBody,{childList:true,subtree:true,characterData:true,characterDataOldValue:observerCapturesOldValue,attributes:true,attributeFilter:['hidden','open','class','aria-hidden','aria-expanded','aria-current','aria-selected','data-active','data-is-streaming','data-selected-reasoning-effort']});
         documentObserver.observe(observedBody,{attributes:true,attributeFilter:['class','data-theme']});
       }
     }

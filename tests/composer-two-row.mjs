@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { controlGeometry } from './measure.mjs';
-import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig } from './live-fixtures.mjs';
+import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort } from './live-fixtures.mjs';
 
 /** The element that visibly paints the Composer Surface card on each host. */
 const CARD = { chatgpt: '[data-composer-layout]', gemini: '.text-input-field' };
@@ -236,7 +236,7 @@ async function assertTwoRow(page, host, label) {
     const addNode = node.querySelector(sels.add);
     const modelNode = node.querySelector(sels.model);
     const before = modelNode ? getComputedStyle(modelNode, '::before') : null;
-    const tierNode = modelNode?.querySelector('.model-tier, .mode-tier') || (modelNode?.hasAttribute('data-selected-reasoning-effort') ? modelNode.querySelector('span') : null);
+    const tierNode = modelNode?.querySelector('.model-tier, .mode-tier, [data-reasoning-effort]:not([aria-hidden="true"])') || (modelNode?.hasAttribute('data-selected-reasoning-effort') ? modelNode.querySelector('span') : null);
     const trailingNode = node.querySelector(sels.trailing);
     const attachmentNode = node.querySelector(sels.attachment);
     const dictateNode = sels.dictate ? node.querySelector(sels.dictate) : null;
@@ -1020,6 +1020,7 @@ export async function checkTwoRowComposer(suite) {
   }
   await checkPositionalChatGPTGrid(suite);
   await checkWrappedChatGPTTrailing(suite);
+  await checkChatGPTWorkModelCapsule(suite);
 }
 
 /**
@@ -1330,4 +1331,163 @@ async function checkWrappedChatGPTTrailing(suite) {
 
 function stripGeometry(snapshot) {
   return snapshot.map(({ tag, attrs, layout }) => ({ tag, attrs, layout }));
+}
+
+/**
+ * v0.4.6 #58: ChatGPT Work Mode dual-segment Model Capsule (primary model label + 9 stacked animated
+ * reasoning-effort slots). Verifies zero blurred-blob leakage across all 4 optical palettes, neutral
+ * primary label vs accented semibold active effort tier, clean effort switching without ghosting,
+ * read-only probe confirmation, and exact zero-residue restoration under every off switch.
+ */
+async function checkChatGPTWorkModelCapsule(suite) {
+  const { engine, probeSource } = suite;
+  const host = 'chatgpt';
+  const s = LIVE_SELECTORS.chatgpt;
+
+  await onLiveFixture(suite, host, { failure: 'chatgpt-work-model-capsule-failure', initial: { themeMode: 'dark' } }, async ({ page, errors }) => {
+    await applyChatGPTWorkModelCapsule(page, { enabled: true, modelName: 'GPT-6.2 Sol', effort: 'medium' });
+    await waitForShape(page, host, 'single-row', `${engine} chatgpt work native`);
+    const nativeSnapshot = await cardSnapshot(page, host, { geometry: true });
+    await rememberHostNodes(page);
+
+    const inspectWorkCapsule = () => page.evaluate(sel => {
+      const btn = document.querySelector(sel.model);
+      const labelEl = document.querySelector(sel.workModelLabel);
+      const slots = [...document.querySelectorAll(sel.workEffortSlots)];
+      const chevron = btn?.querySelector('svg:last-of-type');
+      const btnStyle = btn ? getComputedStyle(btn) : null;
+      const beforeStyle = btn ? getComputedStyle(btn, '::before') : null;
+      const labelStyle = labelEl ? getComputedStyle(labelEl) : null;
+      const chevronStyle = chevron ? getComputedStyle(chevron) : null;
+      const labelRect = labelEl?.getBoundingClientRect() || null;
+      return {
+        attr: btn?.getAttribute('data-op-model-capsule') || null,
+        selectedEffort: btn?.getAttribute('data-selected-reasoning-effort') || null,
+        baseColor: btnStyle?.color || null,
+        baseWeight: btnStyle?.fontWeight || null,
+        accent: beforeStyle?.backgroundColor || null,
+        chevron: chevronStyle ? { color: chevronStyle.color, opacity: chevronStyle.opacity } : null,
+        label: labelStyle ? {
+          text: labelEl.textContent.trim(),
+          color: labelStyle.color,
+          fontWeight: labelStyle.fontWeight,
+          fontSize: labelStyle.fontSize,
+          fontFamily: labelStyle.fontFamily,
+          opacity: labelStyle.opacity,
+          right: labelRect.right
+        } : null,
+        slots: slots.map(slot => {
+          const cs = getComputedStyle(slot);
+          const r = slot.getBoundingClientRect();
+          return {
+            key: slot.getAttribute('data-reasoning-effort'),
+            text: slot.textContent.trim(),
+            ariaHidden: slot.getAttribute('aria-hidden'),
+            opacity: cs.opacity,
+            filter: cs.filter || 'none',
+            color: cs.color,
+            fontWeight: cs.fontWeight,
+            left: r.left
+          };
+        })
+      };
+    }, s);
+
+    const assertWorkEffortVisuals = (state, expectedKey, expectedText, label) => {
+      assert.equal(state.attr, 'true', `${label}: Work Model Capsule carries data-op-model-capsule="true"`);
+      assert.equal(state.selectedEffort, expectedKey, `${label}: selected effort attribute matches ${expectedKey}`);
+      assert.equal(state.slots.length, 9, `${label}: all 9 host reasoning-effort slots remain intact`);
+      assert.ok(state.label, `${label}: primary model label element exists`);
+      assert.equal(state.label.text, 'GPT-6.2 Sol');
+      assert.equal(state.label.color, state.baseColor, `${label}: primary model name keeps neutral capsule foreground (--op-capsule-fg)`);
+      assert.notEqual(state.label.color, state.accent, `${label}: primary model name is NOT tinted accent`);
+      assert.equal(Number(state.label.fontWeight), 500, `${label}: primary model name stays medium weight (500, not 600; got ${state.label.fontWeight})`);
+      assert.equal(state.label.opacity, '1', `${label}: primary model name stays fully opaque`);
+      assert.equal(state.label.fontSize, '13.5px', `${label}: primary model name uses 13.5px capsule typography`);
+      assert.doesNotMatch(state.label.fontFamily || '', /monospace/i, `${label}: primary model name uses sans-serif UI font`);
+
+      const active = state.slots.filter(slot => slot.key === expectedKey);
+      const inactive = state.slots.filter(slot => slot.key !== expectedKey);
+      assert.equal(active.length, 1, `${label}: exactly 1 active slot (${expectedKey})`);
+      assert.equal(inactive.length, 8, `${label}: exactly 8 inactive slots`);
+
+      const current = active[0];
+      assert.equal(current.text, expectedText);
+      assert.equal(current.ariaHidden, null, `${label}: active slot (${expectedKey}) is not aria-hidden`);
+      assert.equal(parseFloat(current.opacity), 1, `${label}: active slot (${expectedKey}) computed opacity is 1 (got ${current.opacity})`);
+      assert.ok(current.filter === 'none' || current.filter === 'blur(0px)', `${label}: active slot (${expectedKey}) has zero blur (got ${current.filter})`);
+      assert.equal(current.color, state.accent, `${label}: active effort tier receives --op-accent`);
+      assert.notEqual(current.color, state.baseColor, `${label}: active effort tier accent differs from neutral model label`);
+      assert.equal(Number(current.fontWeight), 600, `${label}: active effort tier is semibold (600; got ${current.fontWeight})`);
+      assert.ok(state.label.right <= current.left + 0.5, `${label}: primary model label sits left of active effort without overlap (${state.label.right} vs ${current.left})`);
+
+      for (const slot of inactive) {
+        assert.equal(slot.ariaHidden, 'true', `${label}: inactive slot ${slot.key} keeps aria-hidden="true"`);
+        assert.equal(parseFloat(slot.opacity), 0, `${label}: inactive slot ${slot.key} stays strictly opacity 0 (no blurred blob; got ${slot.opacity})`);
+      }
+
+      assert.ok(state.chevron, `${label}: dropdown chevron exists`);
+      assert.notEqual(state.chevron.color, state.accent, `${label}: dropdown chevron stays neutral`);
+      assert.ok(parseFloat(state.chevron.opacity) <= 0.65, `${label}: resting chevron stays subdued (${state.chevron.opacity})`);
+    };
+
+    await injectExtension(page, suite);
+
+    for (const [theme, palette] of [['dark', 'obsidian'], ['dark', 'warm'], ['light', 'crystal'], ['light', 'alabaster']]) {
+      const label = `${engine} chatgpt work ${theme} (${palette})`;
+      const paletteKey = theme === 'dark' ? 'palette' : 'lightPreset';
+      await patchConfig(page, { themeMode: theme, [paletteKey]: palette });
+      await page.waitForFunction(([t, p]) =>
+        document.documentElement.getAttribute('data-op-scheme') === t &&
+        document.documentElement.getAttribute('data-op-effective-palette') === p,
+        [theme, palette]);
+      await waitForShape(page, host, 'two-row', label);
+      await assertTwoRow(page, host, label);
+      assertWorkEffortVisuals(await inspectWorkCapsule(), 'medium', 'Medium', label);
+      await assertHostNodesUnchanged(page, label);
+
+      if (palette === 'obsidian') {
+        const probe = await page.evaluate(src => (0, eval)(src), probeSource);
+        const sample = probe.targets.modelCapsule.samples[0];
+        assert.equal(sample.effortSlotCount, 9, `${label}: probe confirms 9 effort slots`);
+        assert.equal(sample.visibleSlotCount, 1, `${label}: probe confirms strictly 1 visible effort slot`);
+        assert.equal(sample.blurredVisibleSlotCount, 0, `${label}: probe confirms 0 visible blurred slots`);
+        assert.equal(sample.ariaHiddenSlotCount, 8, `${label}: probe confirms 8 aria-hidden slots`);
+        assert.equal(sample.isDualSegment, true, `${label}: probe confirms dual-segment capsule`);
+
+        for (const [effortKey, effortLabel] of [['high', 'High'], ['extra-high', 'Extra High'], ['none', 'None'], ['medium', 'Medium']]) {
+          await setChatGPTWorkReasoningEffort(page, effortKey);
+          assertWorkEffortVisuals(await inspectWorkCapsule(), effortKey, effortLabel, `${label} switch -> ${effortLabel}`);
+          await assertHostNodesUnchanged(page, `${label} switch -> ${effortLabel}`);
+        }
+      }
+
+      if (palette === 'obsidian' || palette === 'crystal') {
+        for (const [name, off, on] of [['composerRestyle off', { composerRestyle: false }, { composerRestyle: true }], ['Native Palette', { [paletteKey]: 'host' }, { [paletteKey]: palette }]]) {
+          await patchConfig(page, off);
+          await waitForShape(page, host, 'single-row', `${label} ${name}`);
+          assert.deepEqual(await cardSnapshot(page, host), stripGeometry(nativeSnapshot), `${label} ${name}: Work capsule & composer restore cleanly without residue`);
+          await patchConfig(page, on);
+          await waitForShape(page, host, 'two-row', `${label} ${name} back on`);
+          assertWorkEffortVisuals(await inspectWorkCapsule(), 'medium', 'Medium', `${label} ${name} back on`);
+        }
+      }
+    }
+
+    for (const [name, off, on] of [['site disabled', { enableChatGPT: false }, { enableChatGPT: true }], ['extension disabled', { enabled: false }, { enabled: true }]]) {
+      await patchConfig(page, off);
+      await waitForShape(page, host, 'single-row', `${engine} chatgpt work ${name}`);
+      assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt work ${name}: exact native Work capsule restored`);
+      await patchConfig(page, on);
+      await waitForShape(page, host, 'two-row', `${engine} chatgpt work ${name} re-enabled`);
+      assertWorkEffortVisuals(await inspectWorkCapsule(), 'medium', 'Medium', `${engine} chatgpt work ${name} re-enabled`);
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await waitForShape(page, host, 'single-row', `${engine} chatgpt work stopped`);
+    assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt work stopped: exact native Work capsule restored`);
+    await assertHostNodesUnchanged(page, `${engine} chatgpt work stopped`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Work Model Capsule: zero blurred blob across 4 palettes, neutral model label + accented semibold active effort, clean effort switching & exact restore`);
+  });
 }

@@ -2211,3 +2211,160 @@ test('v0.4.5 #52: charCodeAt estimateTokens matches CJK, Latin, code mode, Unico
   assert.equal(A.estimateTokens('const x = 1;', { mode: 'code' }), 4);
   assert.equal(A.estimateTokens('你好world'), Math.ceil(2 * 0.7 + 5 / 4));
 });
+
+test('v0.4.6 #58: activeModelLabel skips hidden Work reasoning-effort slots, separates primary model and active effort, and prevents Reference Capacity poisoning', () => {
+  const A = adapters();
+  const EFFORTS = [
+    ['none', 'None'], ['minimal', 'Minimal'], ['light', 'Light'],
+    ['medium', 'Medium'], ['high', 'High'], ['extra-high', 'Extra High'],
+    ['max', 'Max'], ['ultra', 'Ultra'], ['persistent', 'Persistent']
+  ];
+
+  const makeLiveNode = (tagName, attrs = {}, opts = {}) => {
+    const node = domNode(tagName, attrs, opts);
+    node.childNodes = [];
+    node.nextSibling = null;
+    Object.defineProperty(node, 'firstChild', { get() { return this.childNodes[0] || null; } });
+    Object.defineProperty(node, 'childElementCount', { get() { return this.children.length; } });
+    Object.defineProperty(node, 'textContent', {
+      get() {
+        return this.childNodes.map(c => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
+      }
+    });
+    node.append = function (...kids) {
+      for (const kid of kids) {
+        const prev = this.childNodes[this.childNodes.length - 1] || null;
+        if (prev) prev.nextSibling = kid;
+        kid.nextSibling = null;
+        kid.parentElement = this;
+        kid.ownerDocument = this.ownerDocument;
+        this.childNodes.push(kid);
+        if (kid.nodeType === 1) this.children.push(kid);
+      }
+      return this;
+    };
+    return node;
+  };
+  const makeText = value => ({ nodeType: 3, nodeValue: value, nextSibling: null, parentElement: null });
+
+  const buildWorkDoc = ({ modelName = 'GPT-6.2 Sol', activeKey = 'medium', omitAriaHiddenOnInactive = false, dualVisibleKeys = null } = {}) => {
+    const { doc, body } = makeDoc('chatgpt');
+    const make = (tag, attrs, opts) => {
+      const n = makeLiveNode(tag, attrs, opts);
+      n.ownerDocument = doc;
+      return n;
+    };
+    const btn = make('button', {
+      type: 'button',
+      'aria-label': 'Select ChatGPT model',
+      'aria-haspopup': 'menu',
+      'data-selected-reasoning-effort': activeKey
+    });
+    const directWrap = make('span', { class: 'workCapsuleWrap__a8K2m9' });
+    const labelSpan = make('span', { 'data-model-selector-label': 'true' });
+    labelSpan.append(makeText(modelName));
+    const viewport = make('span');
+    for (const [key, label] of EFFORTS) {
+      const isVisibleSlot = dualVisibleKeys ? dualVisibleKeys.includes(key) : key === activeKey;
+      const attrs = { 'data-reasoning-effort': key };
+      if (!isVisibleSlot && !omitAriaHiddenOnInactive) attrs['aria-hidden'] = 'true';
+      const slot = make('span', attrs, {
+        style: {
+          display: 'inline-flex',
+          visibility: 'visible',
+          opacity: isVisibleSlot ? '1' : '0',
+          filter: isVisibleSlot ? 'blur(0px)' : 'blur(4px)',
+          contentVisibility: 'visible'
+        }
+      });
+      slot.append(makeText(label));
+      viewport.append(slot);
+    }
+    const chevron = make('svg', { 'aria-hidden': 'true' });
+    directWrap.append(labelSpan, viewport);
+    btn.append(directWrap, chevron);
+    body.append(btn);
+    return { doc, btn };
+  };
+
+  // 1. Standard Work capsule (Medium active, 8 inactive aria-hidden + opacity:0): clean space-separated label, no hidden slot leak.
+  {
+    const { doc } = buildWorkDoc({ modelName: 'GPT-6.2 Sol', activeKey: 'medium' });
+    const label = A.forHost('chatgpt', doc).activeModelLabel();
+    assert.equal(label, 'GPT-6.2 Sol Medium');
+    const cap = A.resolveReferenceCapacity('chatgpt', label, 'auto');
+    assert.deepEqual([cap.tokens, cap.source, cap.modelLabel], [128000, 'unrecognized', 'GPT-6.2 Sol Medium']);
+  }
+
+  // 2. Switching to High & Extra High produces clean space-separated labels that resolve 400K matched (never 'GPT-6.2 SolHigh').
+  for (const [key, expected] of [['high', 'GPT-6.2 Sol High'], ['extra-high', 'GPT-6.2 Sol Extra High']]) {
+    const { doc } = buildWorkDoc({ modelName: 'GPT-6.2 Sol', activeKey: key });
+    const label = A.forHost('chatgpt', doc).activeModelLabel();
+    assert.equal(label, expected);
+    const cap = A.resolveReferenceCapacity('chatgpt', label, 'auto');
+    assert.deepEqual([cap.tokens, cap.source, cap.modelLabel], [400000, 'matched', expected]);
+  }
+
+  // 3. Known model family with Medium effort (e.g. GPT-5.2 Medium) resolves 400K matched with clean label.
+  {
+    const { doc } = buildWorkDoc({ modelName: 'GPT-5.2', activeKey: 'medium' });
+    const label = A.forHost('chatgpt', doc).activeModelLabel();
+    assert.equal(label, 'GPT-5.2 Medium');
+    const cap = A.resolveReferenceCapacity('chatgpt', label, 'auto');
+    assert.deepEqual([cap.tokens, cap.source, cap.modelLabel], [400000, 'matched', 'GPT-5.2 Medium']);
+  }
+
+  // 4. Inactive slots hidden only via opacity:0 (without aria-hidden="true") are still excluded.
+  {
+    const { doc } = buildWorkDoc({ modelName: 'GPT-6.2 Sol', activeKey: 'light', omitAriaHiddenOnInactive: true });
+    const label = A.forHost('chatgpt', doc).activeModelLabel();
+    assert.equal(label, 'GPT-6.2 Sol Light');
+    const cap = A.resolveReferenceCapacity('chatgpt', label, 'auto');
+    assert.deepEqual([cap.tokens, cap.source], [128000, 'unrecognized']);
+  }
+
+  // 5. Mid-transition frame with two non-zero-opacity effort slots selects only data-selected-reasoning-effort.
+  {
+    const { doc } = buildWorkDoc({ modelName: 'GPT-6.2 Sol', activeKey: 'medium', dualVisibleKeys: ['medium', 'high'] });
+    const label = A.forHost('chatgpt', doc).activeModelLabel();
+    assert.equal(label, 'GPT-6.2 Sol Medium');
+  }
+
+  // 6. Legacy single-segment ChatGPT, paired model+tier, and Gemini mat-icon trigger remain clean.
+  {
+    const { doc, body } = makeDoc('chatgpt');
+    const make = (tag, attrs, opts) => { const n = makeLiveNode(tag, attrs, opts); n.ownerDocument = doc; return n; };
+    const singleBtn = make('button', { 'aria-label': 'Select ChatGPT model', 'data-selected-reasoning-effort': 'high' });
+    const sp = make('span'); sp.append(makeText('High'));
+    singleBtn.append(sp, make('svg', { 'aria-hidden': 'true' }));
+    body.append(singleBtn);
+    assert.equal(A.forHost('chatgpt', doc).activeModelLabel(), 'High');
+  }
+  {
+    const { doc, body } = makeDoc('chatgpt');
+    const make = (tag, attrs, opts) => { const n = makeLiveNode(tag, attrs, opts); n.ownerDocument = doc; return n; };
+    const pairBtn = make('button', { 'aria-label': 'Select ChatGPT model', 'data-selected-reasoning-effort': 'high' });
+    const pair = make('div');
+    const base = make('span'); base.append(makeText('6'));
+    const tier = make('span'); tier.append(makeText('Pro'));
+    pair.append(base, tier);
+    pairBtn.append(pair, make('span'));
+    body.append(pairBtn);
+    assert.equal(A.forHost('chatgpt', doc).activeModelLabel(), '6 Pro');
+  }
+  {
+    const { doc, body } = makeDoc('gemini');
+    const make = (tag, attrs, opts) => { const n = makeLiveNode(tag, attrs, opts); n.ownerDocument = doc; return n; };
+    const switcher = make('bard-mode-switcher');
+    const gemBtn = make('button', { 'aria-label': 'Open mode picker, currently Pro' });
+    const mdc = make('span', { class: 'mdc-button__label' });
+    const txt = make('span'); txt.append(makeText('Pro'));
+    const icon = make('mat-icon', { class: 'mat-icon google-symbols', fonticon: 'keyboard_arrow_down' });
+    icon.append(makeText('keyboard_arrow_down'));
+    mdc.append(txt, icon);
+    gemBtn.append(mdc);
+    switcher.append(gemBtn);
+    body.append(switcher);
+    assert.equal(A.forHost('gemini', doc).activeModelLabel(), 'Pro');
+  }
+});

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { onLiveFixture, injectExtension, LIVE_SELECTORS } from './live-fixtures.mjs';
+import { onLiveFixture, injectExtension, LIVE_SELECTORS, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, CHATGPT_WORK_REASONING_EFFORTS } from './live-fixtures.mjs';
 
 const summaryText = page => page.locator('.op-vial-summary').textContent();
 async function waitForSummary(page, pattern, label) {
@@ -13,6 +13,14 @@ async function waitForSummary(page, pattern, label) {
     await page.waitForFunction(source => new RegExp(source).test(document.querySelector('.op-vial-summary')?.textContent || ''), pattern.source, { timeout: 4000 });
   } catch {
     assert.fail(`${label}: capsule should match ${pattern}, got "${await summaryText(page)}"`);
+  }
+}
+async function waitForDetail(page, text, label) {
+  try {
+    await page.waitForFunction(expected => (document.querySelector('.op-vial-details')?.textContent || '').includes(expected), text, { timeout: 4000 });
+  } catch {
+    const actual = await page.locator('.op-vial-details').textContent().catch(() => '');
+    assert.fail(`${label}: vial details should include "${text}", got "${actual}"`);
   }
 }
 async function setTierLabel(page, label) {
@@ -103,7 +111,57 @@ async function checkGemini(suite) {
   });
 }
 
+async function checkChatGPTWorkCapacity(suite) {
+  const { engine } = suite;
+  await onLiveFixture(suite, 'chatgpt', { failure: 'chatgpt-work-live-turns-failure' }, async ({ page, errors }) => {
+    await applyChatGPTWorkModelCapsule(page, { enabled: true, modelName: 'GPT-6.2 Sol', effort: 'medium' });
+    await injectExtension(page, suite, { waitFor: '.op-vial-pill' });
+
+    // Medium on an unknown model family stays 128K? (hidden High/Extra High slots must NOT trigger 400K Auto-matched).
+    await waitForSummary(page, /^≈ [1-9][\d.]*K?\+? \/ 128\.0K\?$/, 'chatgpt work Medium');
+    const medRow = (await popoverRows(page))['Reference capacity'] || '';
+    assert.match(medRow, /^128,000 \(Unrecognized model; choose a capacity in settings · GPT-6\.2 Sol Medium\)$/);
+    for (const item of CHATGPT_WORK_REASONING_EFFORTS) {
+      if (item.key !== 'medium') {
+        assert.equal(medRow.includes(item.label), false, `Work Context Vial must not leak hidden effort "${item.label}" (${medRow})`);
+      }
+    }
+
+    // Switching reasoning efforts in place updates Context Vial automatically via MutationObserver.
+    await setChatGPTWorkReasoningEffort(page, 'high');
+    await waitForDetail(page, 'GPT-6.2 Sol High', 'chatgpt work High');
+    await waitForSummary(page, /^≈ [1-9][\d.]*K?\+? \/ 400\.0K$/, 'chatgpt work High');
+    assert.match((await popoverRows(page))['Reference capacity'] || '', /^400,000 \(Auto-matched · GPT-6\.2 Sol High\)$/);
+
+    await setChatGPTWorkReasoningEffort(page, 'extra-high');
+    await waitForDetail(page, 'GPT-6.2 Sol Extra High', 'chatgpt work Extra High');
+    await waitForSummary(page, /^≈ [1-9][\d.]*K?\+? \/ 400\.0K$/, 'chatgpt work Extra High');
+    assert.match((await popoverRows(page))['Reference capacity'] || '', /^400,000 \(Auto-matched · GPT-6\.2 Sol Extra High\)$/);
+
+    await setChatGPTWorkReasoningEffort(page, 'none');
+    await waitForDetail(page, 'GPT-6.2 Sol None', 'chatgpt work None');
+    await waitForSummary(page, /^≈ [1-9][\d.]*K?\+? \/ 128\.0K\?$/, 'chatgpt work None');
+    assert.match((await popoverRows(page))['Reference capacity'] || '', /^128,000 \(Unrecognized model; choose a capacity in settings · GPT-6\.2 Sol None\)$/);
+
+    // Known model family with Medium effort resolves cleanly to 400K Auto-matched.
+    await applyChatGPTWorkModelCapsule(page, { enabled: true, modelName: 'GPT-5.2', effort: 'medium' });
+    await waitForDetail(page, 'GPT-5.2 Medium', 'chatgpt work GPT-5.2 Medium');
+    await waitForSummary(page, /^≈ [1-9][\d.]*K?\+? \/ 400\.0K$/, 'chatgpt work GPT-5.2 Medium');
+    assert.match((await popoverRows(page))['Reference capacity'] || '', /^400,000 \(Auto-matched · GPT-5\.2 Medium\)$/);
+
+    // Restoring default single-segment High button keeps legacy capacity resolution intact.
+    await applyChatGPTWorkModelCapsule(page, { enabled: false });
+    await waitForDetail(page, 'Auto-matched · High', 'chatgpt work restored High');
+    await waitForSummary(page, /^≈ [1-9][\d.]*K?\+? \/ 400\.0K$/, 'chatgpt work restored High');
+    assert.match((await popoverRows(page))['Reference capacity'] || '', /^400,000 \(Auto-matched · High\)$/);
+
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Work live fixture: clean active model label, zero hidden effort leakage, accurate Reference Capacity across switches`);
+  });
+}
+
 export async function checkLiveTurnsAndCapacity(options) {
   await checkChatGPT(options);
+  await checkChatGPTWorkCapacity(options);
   await checkGemini(options);
 }

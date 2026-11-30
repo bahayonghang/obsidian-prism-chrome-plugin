@@ -952,8 +952,51 @@
     }
     return result.length === explicit.length ? result : sortByDocumentOrder(result);
   }
+  const MODEL_HIDDEN_SELECTOR = '[data-op-owned],script,style,svg,[hidden],[aria-hidden="true"],mat-icon,.mat-icon,.material-icons,.material-symbols-outlined,.material-symbols-rounded,.material-symbols-sharp,.google-symbols,[fonticon]';
   function normalizeModelText(raw) {
     return String(raw || '').replace(/[⌄▾▼›❯]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function collectVisibleModelParts(node, root, out, effortSlots, activeSlot) {
+    if (!node) return;
+    if (node.nodeType === 3 || node.nodeType === 4) {
+      const value = node.nodeValue || '';
+      if (value.trim()) out.push(value);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (node !== root) {
+      if (effortSlots && effortSlots.has(node) && node !== activeSlot) return;
+      if (node.hasAttribute?.('data-op-owned') || node.matches?.(MODEL_HIDDEN_SELECTOR) || !isVisible(node)) return;
+    }
+    if (isLiveDomNode(node)) {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        collectVisibleModelParts(child, root, out, effortSlots, activeSlot);
+      }
+      return;
+    }
+    if (Array.isArray(node.children) && node.children.length) {
+      for (const child of node.children) collectVisibleModelParts(child, root, out, effortSlots, activeSlot);
+      return;
+    }
+    const text = node.textContent || '';
+    if (text.trim()) out.push(text);
+  }
+  function readModelTriggerLabel(node) {
+    if (!node) return '';
+    const rawSlots = typeof node.querySelectorAll === 'function' ? [...node.querySelectorAll('[data-reasoning-effort]')] : [];
+    let effortSlots = null;
+    let activeSlot = null;
+    if (rawSlots.length) {
+      effortSlots = new Set(rawSlots);
+      const selectedKey = String(node.getAttribute?.('data-selected-reasoning-effort') || '').trim().toLowerCase();
+      const visibleSlots = rawSlots.filter(slot => !isOwned(slot) && !slot.matches?.('[hidden],[aria-hidden="true"]') && isVisible(slot));
+      activeSlot = (selectedKey && visibleSlots.find(slot => String(slot.getAttribute?.('data-reasoning-effort') || '').trim().toLowerCase() === selectedKey)) ||
+        visibleSlots[0] ||
+        null;
+    }
+    const parts = [];
+    collectVisibleModelParts(node, node, parts, effortSlots, activeSlot);
+    return normalizeModelText(parts.join(' ')) || normalizeModelText(node.getAttribute?.('aria-label') || '');
   }
   function firstMatchingSelector(selectorList, scope, predicate) {
     if (!selectorList || !scope?.querySelectorAll) return null;
@@ -968,13 +1011,12 @@
     return firstMatchingSelector(spec.modelTriggers, root, isNonMessageTrigger);
   }
   function findActiveModelLabel(spec, root) {
-    const readLabel = node => node ? normalizeModelText(textOf(node) || node.getAttribute('aria-label') || '') : '';
-    const triggerLabel = readLabel(findModelTrigger(spec, root));
+    const triggerLabel = readModelTriggerLabel(findModelTrigger(spec, root));
     if (triggerLabel) return triggerLabel;
     let resolved = '';
     firstMatchingSelector(spec.modelLabels, root, node => {
       if (!isNonMessageTrigger(node)) return false;
-      const label = readLabel(node);
+      const label = readModelTriggerLabel(node);
       if (label) { resolved = label; return true; }
       return false;
     });
