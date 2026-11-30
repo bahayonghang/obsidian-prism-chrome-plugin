@@ -14,6 +14,12 @@
   html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"]:focus-within {
     border-color: color-mix(in srgb, var(--op-accent) 38%, var(--op-composer-border)) !important;
   }
+  html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-drawer-surface="true"] {
+    border-top: 0 !important;
+    border-right: 1px solid var(--op-composer-drawer-border) !important;
+    border-bottom: 1px solid var(--op-composer-drawer-border) !important;
+    border-left: 1px solid var(--op-composer-drawer-border) !important;
+  }
 }
 
 /* Theme bridges live on recognized surfaces, never on the entire html/body.

@@ -2812,3 +2812,346 @@ test('v0.4.6 review: findComposerBackdrops clears painted 78px sibling band in o
   const home = buildOuterBand({ withTurn: false });
   assert.equal(A.forHost('chatgpt', home.doc).composerBackdropSurfaces(home.composer).includes(home.outerBand), false, 'Home State skips outerDock.parentElement painted band');
 });
+
+test('v0.4.7 #64: findComposerDrawer detects Work Utility drawer purely structurally (nested, wrapper-painted, flattened, display:contents, zero text/aria-label, idempotent) and rejects negative cases', () => {
+  const A = adapters();
+  const buildWorkDrawer = ({
+    host = 'chatgpt',
+    nested = true,
+    paintedOuterWrapper = false,
+    flattened = false,
+    contentsDepth = 0,
+    withRoleGroup = true,
+    blankLabels = false,
+    drawerPosition = 'absolute',
+    drawerRect = { left: 200, top: 420, right: 968, bottom: 462, width: 768, height: 42 },
+    surfaceRect = { left: 200, top: 416, right: 968, bottom: 462, width: 768, height: 46 },
+    buttonCount = 4,
+    drawerRole = null,
+    attachmentOnly = false
+  } = {}) => {
+    const { doc, body, el } = makeDoc(host);
+    const main = el('main', { id: 'main' }, { rect: { left: 0, top: 0, right: 1200, bottom: 900, width: 1200, height: 900 } });
+    const form = el('form', { 'data-composer-placement': 'home', 'data-chatgpt-composer': '' }, { rect: { left: 200, top: 300, right: 968, bottom: 420, width: 768, height: 120 } });
+    const composer = el('div', { 'data-composer-layout': 'multiline', role: 'presentation' }, {
+      rect: { left: 200, top: 300, right: 968, bottom: 420, width: 768, height: 120 },
+      style: { display: 'block', position: 'relative', visibility: 'visible', opacity: '1' }
+    });
+    const bodyShell = el('div', { 'data-composer-body': '', 'data-composer-layout': 'multiline' }, {
+      rect: { left: 200, top: 300, right: 968, bottom: 420, width: 768, height: 120 },
+      style: { display: 'block', position: 'relative', visibility: 'visible', opacity: '1' }
+    });
+    const editor = el('div', { contenteditable: 'true', role: 'textbox' }, {
+      rect: { left: 212, top: 312, right: 956, bottom: 356, width: 744, height: 44 },
+      style: { display: 'block', visibility: 'visible', opacity: '1' }
+    });
+    const sendBtn = el('button', { type: 'button', 'aria-label': 'Add files and more' }, {
+      rect: { left: 212, top: 374, right: 242, bottom: 404, width: 30, height: 30 }
+    });
+    bodyShell.append(editor, sendBtn);
+    composer.append(bodyShell);
+
+    const drawerAttrs = drawerRole ? { role: drawerRole } : {};
+    if (flattened && withRoleGroup) drawerAttrs.role = 'group';
+    const drawer = el('div', drawerAttrs, {
+      rect: drawerRect,
+      style: {
+        display: flattened ? 'flex' : 'block',
+        position: drawerPosition,
+        visibility: 'visible',
+        opacity: '1',
+        backgroundColor: flattened ? 'rgb(47, 47, 47)' : 'rgba(0, 0, 0, 0)',
+        borderBottomLeftRadius: flattened ? '16px' : '0px',
+        borderBottomRightRadius: flattened ? '16px' : '0px',
+        borderBottomWidth: '0px'
+      }
+    });
+
+    let surface = drawer;
+    let groupHost = drawer;
+    if (!flattened) {
+      const inner = el('div', {}, {
+        rect: surfaceRect,
+        style: {
+          display: 'block',
+          position: 'static',
+          visibility: 'visible',
+          opacity: '1',
+          backgroundColor: paintedOuterWrapper ? 'rgb(47, 47, 47)' : 'rgba(0, 0, 0, 0)',
+          borderBottomLeftRadius: paintedOuterWrapper ? '16px' : '0px',
+          borderBottomRightRadius: paintedOuterWrapper ? '16px' : '0px',
+          borderBottomWidth: '0px'
+        }
+      });
+      const groupAttrs = withRoleGroup ? { role: 'group' } : {};
+      const group = el('div', groupAttrs, {
+        rect: surfaceRect,
+        style: {
+          display: 'flex',
+          position: 'static',
+          visibility: 'visible',
+          opacity: '1',
+          backgroundColor: paintedOuterWrapper ? 'rgba(0, 0, 0, 0)' : 'rgb(47, 47, 47)',
+          borderBottomLeftRadius: paintedOuterWrapper ? '0px' : '16px',
+          borderBottomRightRadius: paintedOuterWrapper ? '0px' : '16px',
+          borderBottomWidth: '0px'
+        }
+      });
+      if (nested) {
+        inner.append(group);
+        drawer.append(inner);
+      } else {
+        drawer.append(group);
+      }
+      surface = paintedOuterWrapper ? inner : group;
+      groupHost = group;
+    }
+
+    if (attachmentOnly) {
+      for (let i = 0; i < Math.max(2, buttonCount); i++) {
+        const card = el('div', { 'data-testid': 'file-attachment' }, {
+          rect: { left: 212 + i * 140, top: surfaceRect.top + 8, right: 340 + i * 140, bottom: surfaceRect.bottom - 8, width: 128, height: 30 }
+        });
+        card.append(el('button', { type: 'button', 'aria-label': 'Remove file' }, { textContent: 'x' }));
+        groupHost.append(card);
+      }
+    } else {
+      const labels = ['Choose project', 'Files', 'Plugins', 'Open desktop app'];
+      for (let i = 0; i < buttonCount; i++) {
+        groupHost.append(el('button', { type: 'button' }, {
+          textContent: blankLabels ? '' : (labels[i] || `Tool ${i + 1}`),
+          rect: { left: 212 + i * 110, top: surfaceRect.top + 8, right: 312 + i * 110, bottom: surfaceRect.bottom - 8, width: 100, height: 28 }
+        }));
+      }
+    }
+
+    let attachTarget = composer;
+    for (let d = 0; d < contentsDepth; d++) {
+      const wrap = el('div', {}, {
+        rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+        style: { display: 'contents', visibility: 'visible', opacity: '1' }
+      });
+      attachTarget.append(wrap);
+      attachTarget = wrap;
+    }
+    attachTarget.append(drawer);
+
+    form.append(composer);
+    main.append(form);
+    body.append(main);
+    return { doc, composer, drawer, surface, groupHost };
+  };
+
+  const expectDrawer = (actual, container, surface, message) => {
+    assert.ok(actual, `${message}: expected non-null drawer`);
+    assert.equal(actual.container, container, `${message}: container`);
+    assert.equal(actual.surface, surface, `${message}: surface`);
+  };
+
+  // 1. Standard nested Work Utility drawer
+  const std = buildWorkDrawer();
+  const stdAd = A.forHost('chatgpt', std.doc);
+  expectDrawer(stdAd.composerDrawer(std.composer), std.drawer, std.surface, 'detects nested Work Utility drawer and surface');
+
+  // 2. Idempotent AFTER Prism CSS aligns drawer top to card bottom & paints Prism surface + 1px border
+  std.drawer.rect = { left: 201, top: 420, right: 967, bottom: 461, width: 766, height: 41 };
+  std.surface.rect = { left: 213, top: 420, right: 955, bottom: 461, width: 742, height: 41 };
+  std.surface.style = {
+    display: 'flex', position: 'static', visibility: 'visible', opacity: '1',
+    backgroundColor: 'rgba(15, 16, 21, 0.96)', borderBottomLeftRadius: '12px', borderBottomRightRadius: '12px', borderBottomWidth: '1px'
+  };
+  expectDrawer(stdAd.composerDrawer(std.composer), std.drawer, std.surface, 'remains idempotent after Prism CSS removes overlap');
+
+  // 3. Zero text and zero aria-label dependency
+  const blank = buildWorkDrawer({ blankLabels: true });
+  expectDrawer(A.forHost('chatgpt', blank.doc).composerDrawer(blank.composer), blank.drawer, blank.surface, 'requires zero text or aria-label matching');
+
+  // 4. Painted outer wrapper around transparent role="group"
+  const wrappedPaint = buildWorkDrawer({ paintedOuterWrapper: true });
+  expectDrawer(A.forHost('chatgpt', wrappedPaint.doc).composerDrawer(wrappedPaint.composer), wrappedPaint.drawer, wrappedPaint.surface, 'selects outermost painted box strictly inside drawer container');
+
+  // 5. Flattened host where container === surface
+  const flat = buildWorkDrawer({ flattened: true });
+  expectDrawer(A.forHost('chatgpt', flat.doc).composerDrawer(flat.composer), flat.drawer, flat.drawer, 'supports flattened host where container === surface');
+
+  // 6. Unwraps display: contents wrappers around direct drawer child
+  const contentsWrapped = buildWorkDrawer({ contentsDepth: 2 });
+  expectDrawer(A.forHost('chatgpt', contentsWrapped.doc).composerDrawer(contentsWrapped.composer), contentsWrapped.drawer, contentsWrapped.surface, 'unwraps display: contents wrappers between Composer Surface and drawer');
+
+  // 7. Works structurally without role="group" when >= 2 utility buttons exist
+  const noGroup = buildWorkDrawer({ withRoleGroup: false, buttonCount: 3 });
+  expectDrawer(A.forHost('chatgpt', noGroup.doc).composerDrawer(noGroup.composer), noGroup.drawer, noGroup.surface, 'falls back to button group without role="group"');
+
+  // Negative cases
+  const gemini = buildWorkDrawer({ host: 'gemini' });
+  assert.equal(A.forHost('gemini', gemini.doc).composerDrawer(gemini.composer), null, 'Gemini never marks composerDrawer');
+
+  const inFlow = buildWorkDrawer({ drawerPosition: 'relative' });
+  assert.equal(A.forHost('chatgpt', inFlow.doc).composerDrawer(inFlow.composer), null, 'rejects in-flow non-absolute child');
+
+  const topBar = buildWorkDrawer({
+    drawerRect: { left: 200, top: 260, right: 968, bottom: 300, width: 768, height: 40 },
+    surfaceRect: { left: 200, top: 260, right: 968, bottom: 300, width: 768, height: 40 }
+  });
+  assert.equal(A.forHost('chatgpt', topBar.doc).composerDrawer(topBar.composer), null, 'rejects abs-positioned top bar above card');
+
+  const singleBtn = buildWorkDrawer({ withRoleGroup: false, buttonCount: 1 });
+  assert.equal(A.forHost('chatgpt', singleBtn.doc).composerDrawer(singleBtn.composer), null, 'rejects single floating button without role="group"');
+
+  const menuOverlay = buildWorkDrawer({ drawerRole: 'menu' });
+  assert.equal(A.forHost('chatgpt', menuOverlay.doc).composerDrawer(menuOverlay.composer), null, 'rejects menu overlay');
+
+  const dialogOverlay = buildWorkDrawer({ drawerRole: 'dialog' });
+  assert.equal(A.forHost('chatgpt', dialogOverlay.doc).composerDrawer(dialogOverlay.composer), null, 'rejects dialog overlay');
+
+  const attachmentStrip = buildWorkDrawer({ attachmentOnly: true });
+  assert.equal(A.forHost('chatgpt', attachmentStrip.doc).composerDrawer(attachmentStrip.composer), null, 'rejects abs-positioned attachment strip');
+});
+
+test('v0.4.7 #64: Work Utility drawer descendants are excluded from all composer/model/attachment/grid/backdrop/below/obstacle extractors', () => {
+  const A = adapters();
+  const { doc, body, el } = makeDoc('chatgpt');
+  const main = el('main', { id: 'main' }, { rect: { left: 0, top: 0, right: 1280, bottom: 900, width: 1280, height: 900 } });
+  const stage = el('div', { class: 'nextgen-home-stage' }, { rect: { left: 0, top: 0, right: 1280, bottom: 900, width: 1280, height: 900 } });
+  const dock = el('div', { id: 'thread-bottom' }, {
+    rect: { left: 200, top: 290, right: 968, bottom: 480, width: 768, height: 190 },
+    style: { display: 'block', position: 'relative', visibility: 'visible', opacity: '1' }
+  });
+  const form = el('form', { 'data-composer-placement': 'home', 'data-chatgpt-composer': '' }, {
+    rect: { left: 200, top: 300, right: 968, bottom: 420, width: 768, height: 120 }
+  });
+  // Make composer itself a positional grid (no named areas) so we verify composerGridSlots excludes drawer directly!
+  const composer = el('div', { 'data-composer-layout': 'multiline', role: 'presentation' }, {
+    rect: { left: 200, top: 300, right: 968, bottom: 420, width: 768, height: 120 },
+    style: { display: 'grid', position: 'relative', visibility: 'visible', opacity: '1' }
+  });
+  const emptyHeader = el('div', { class: 'composer-empty-header' }, {
+    rect: { left: 212, top: 306, right: 956, bottom: 306, width: 744, height: 0 },
+    style: { display: 'block', position: 'static', visibility: 'visible', opacity: '1', gridRowStart: 'auto', gridRowEnd: 'auto', gridColumnStart: 'auto', gridColumnEnd: 'auto' }
+  });
+  const attHeader = el('div', { class: 'composer-header' }, {
+    rect: { left: 212, top: 306, right: 956, bottom: 336, width: 744, height: 30 },
+    style: { display: 'flex', position: 'static', visibility: 'visible', opacity: '1', gridRowStart: 'auto', gridRowEnd: 'auto', gridColumnStart: 'auto', gridColumnEnd: 'auto' }
+  });
+  const realAtt = el('div', { 'data-testid': 'file-attachment' }, {
+    textContent: 'report.pdf',
+    rect: { left: 212, top: 306, right: 340, bottom: 336, width: 128, height: 30 }
+  });
+  realAtt.append(el('button', { type: 'button', 'aria-label': 'Remove file' }, { textContent: 'x' }));
+  attHeader.append(realAtt);
+
+  const leading = el('div', { class: 'composer-leading' }, {
+    rect: { left: 212, top: 374, right: 248, bottom: 410, width: 36, height: 36 },
+    style: { display: 'flex', position: 'static', visibility: 'visible', opacity: '1', gridRowStart: 'auto', gridRowEnd: 'auto', gridColumnStart: 'auto', gridColumnEnd: 'auto' }
+  });
+  const realAdd = el('button', { type: 'button', 'aria-label': 'Add files and more' }, {
+    textContent: '+',
+    rect: { left: 212, top: 374, right: 242, bottom: 404, width: 30, height: 30 }
+  });
+  leading.append(realAdd);
+
+  const primarySlot = el('div', { class: 'composer-primary' }, {
+    rect: { left: 256, top: 340, right: 956, bottom: 372, width: 700, height: 32 },
+    style: { display: 'block', position: 'static', visibility: 'visible', opacity: '1', gridRowStart: 'auto', gridRowEnd: 'auto', gridColumnStart: 'auto', gridColumnEnd: 'auto' }
+  });
+  const editor = el('div', { contenteditable: 'true', role: 'textbox' }, {
+    rect: { left: 256, top: 340, right: 956, bottom: 372, width: 700, height: 32 }
+  });
+  primarySlot.append(editor);
+
+  const trailing = el('div', { class: 'composer-trailing' }, {
+    rect: { left: 720, top: 374, right: 956, bottom: 410, width: 236, height: 36 },
+    style: { display: 'flex', position: 'static', visibility: 'visible', opacity: '1', gridRowStart: 'auto', gridRowEnd: 'auto', gridColumnStart: 'auto', gridColumnEnd: 'auto' }
+  });
+  const realModel = el('button', { type: 'button', 'aria-label': 'Select ChatGPT model', 'data-selected-reasoning-effort': 'high' }, {
+    textContent: 'GPT-5 High',
+    rect: { left: 720, top: 374, right: 840, bottom: 406, width: 120, height: 32 }
+  });
+  const realChip = el('button', { type: 'button', 'data-testid': 'composer-chip' }, {
+    textContent: 'Search',
+    rect: { left: 848, top: 374, right: 908, bottom: 404, width: 60, height: 30 }
+  });
+  const realSend = el('button', { type: 'button', 'data-testid': 'send-button', 'aria-label': 'Send prompt' }, {
+    rect: { left: 920, top: 374, right: 952, bottom: 406, width: 32, height: 32 }
+  });
+  trailing.append(realModel, realChip, realSend);
+
+  // Utility drawer placed FIRST inside composer (before trailing!) with decoy controls matching every extractor selector.
+  const drawer = el('div', {}, {
+    rect: { left: 200, top: 420, right: 968, bottom: 462, width: 768, height: 42 },
+    style: { display: 'block', position: 'absolute', visibility: 'visible', opacity: '1', backgroundColor: 'rgba(0, 0, 0, 0)' }
+  });
+  const drawerSurface = el('div', { role: 'group' }, {
+    rect: { left: 200, top: 416, right: 968, bottom: 462, width: 768, height: 46 },
+    style: { display: 'flex', position: 'static', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(47, 47, 47)', borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px' }
+  });
+  const decoyModel = el('button', { type: 'button', 'aria-label': 'Choose model preset', class: 'model-label' }, {
+    textContent: 'Decoy Model',
+    rect: { left: 212, top: 424, right: 322, bottom: 452, width: 110, height: 28 }
+  });
+  const decoyAdd = el('button', { type: 'button', 'aria-label': 'Attach workspace files' }, {
+    textContent: 'Files',
+    rect: { left: 330, top: 424, right: 410, bottom: 452, width: 80, height: 28 }
+  });
+  const decoyChip = el('button', { type: 'button', 'data-testid': 'composer-chip' }, {
+    textContent: 'Plugins',
+    rect: { left: 418, top: 424, right: 500, bottom: 452, width: 82, height: 28 }
+  });
+  const decoySend = el('button', { type: 'button', 'aria-label': 'Send to desktop app' }, {
+    textContent: 'Open desktop app',
+    rect: { left: 508, top: 424, right: 640, bottom: 452, width: 132, height: 28 }
+  });
+  const decoyAtt = el('div', { class: 'file-tile-preview' }, {
+    rect: { left: 648, top: 424, right: 760, bottom: 452, width: 112, height: 28 }
+  });
+  drawerSurface.append(decoyModel, decoyAdd, decoyChip, decoySend, decoyAtt);
+  drawer.append(drawerSurface);
+
+  // Place drawer before leading/primary/trailing to prove guards (not just DOM order) exclude it!
+  composer.append(drawer, emptyHeader, attHeader, leading, primarySlot, trailing);
+  form.append(composer);
+  dock.append(form);
+
+  const suggestions = el('section', { 'aria-label': 'Suggestions' }, {
+    rect: { left: 200, top: 488, right: 968, bottom: 560, width: 768, height: 72 },
+    style: { display: 'grid', position: 'static', visibility: 'visible', opacity: '1' }
+  });
+  for (const label of ['Draft weekly summary', 'Review workspace files', 'Compare rollout notes']) {
+    suggestions.append(el('div', { class: 'nextgen-suggestion-card' }, {
+      textContent: label,
+      rect: { left: 200, top: 488, right: 440, bottom: 560, width: 240, height: 72 }
+    }));
+  }
+  stage.append(dock, suggestions);
+  main.append(stage);
+  body.append(main);
+
+  const ad = A.forHost('chatgpt', doc);
+  const foundDrawer = ad.composerDrawer(composer);
+  assert.ok(foundDrawer, 'recognizes drawer even with decoy controls');
+  assert.equal(foundDrawer.container, drawer, 'recognizes drawer container even with decoy controls');
+  assert.equal(foundDrawer.surface, drawerSurface, 'recognizes drawer surface even with decoy controls');
+  assert.deepEqual([...ad.composerAttachments(composer)], [realAtt], 'composerAttachments excludes drawer descendants');
+  assert.deepEqual([...ad.visibleAttachments(composer)], [realAtt], 'visibleAttachments excludes drawer descendants');
+  assert.equal(ad.modelSelectorTrigger(), realModel, 'modelSelectorTrigger excludes drawer descendants');
+  assert.equal(ad.activeModelLabel(), 'GPT-5 High', 'activeModelLabel excludes drawer descendants');
+  assert.equal(ad.composerAddTrigger(composer), realAdd, 'composerAddTrigger excludes drawer descendants');
+  assert.deepEqual([...ad.composerChips(composer)], [realChip], 'composerChips excludes drawer descendants');
+  assert.equal(ad.composerPrimaryAction(composer), realSend, 'composerPrimaryAction excludes drawer descendants');
+
+  const grid = ad.composerGrid(composer);
+  assert.ok(grid && grid.element === composer, 'positional composerGrid succeeds when drawer is a direct child');
+  assert.deepEqual({ ...grid.slots }, { leading, primary: primarySlot, trailing }, 'positional composerGridSlots excludes drawer');
+  assert.deepEqual([...ad.composerEmptyHeaders(composer, grid)], [emptyHeader], 'composerEmptyHeaders excludes drawer');
+  assert.equal(ad.composerBackdropSurfaces(composer).some(n => n === drawer || n === drawerSurface), false, 'composerBackdropSurfaces never includes drawer');
+
+  const below = ad.composerBelowSiblings(composer, dock);
+  assert.equal(below.empty.some(n => n === drawer || n === drawerSurface || n === suggestions), false, 'composerBelowSiblings.empty excludes drawer and suggestion cards');
+  assert.equal(below.disclaimers.some(n => n === drawer || n === drawerSurface || n === suggestions), false, 'composerBelowSiblings.disclaimers excludes drawer and suggestion cards');
+  assert.equal(ad.cornerFloatingObstacles(composer).length, 0, 'cornerFloatingObstacles excludes drawer buttons');
+
+  // Verify modelSelectorTrigger & activeModelLabel return null/'' (not decoyModel) when realModel is absent
+  realModel.style.display = 'none';
+  assert.equal(ad.modelSelectorTrigger(), null, 'modelSelectorTrigger does not fall back to drawer decoy when real model trigger is hidden');
+  assert.equal(ad.activeModelLabel(), '', 'activeModelLabel does not fall back to drawer decoy when real model trigger is hidden');
+});
