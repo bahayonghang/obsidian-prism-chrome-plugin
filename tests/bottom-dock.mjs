@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { onLiveFixture, injectExtension, patchConfig, settle, applyChatGPTThreadFooter, applyChatGPTDotsView, toggleChatGPTDotsProfilePanel, LIVE_SELECTORS } from './live-fixtures.mjs';
+import { onLiveFixture, injectExtension, patchConfig, settle, applyChatGPTThreadFooter, applyChatGPTDotsView, toggleChatGPTDotsProfilePanel, applyChatGPTWorkUtilityDrawer, LIVE_SELECTORS } from './live-fixtures.mjs';
 
 const VIEWPORTS = [
   { width: 1707, height: 900 },
@@ -204,7 +204,7 @@ const RUNTIME_SURFACE_ATTRS = [
   'data-op-code-header', 'data-op-code-icon-fill', 'data-op-code-icon-stroke',
   'data-op-composer-dock', 'data-op-thread-footer', 'data-op-composer-overlaid', 'data-op-thread-overlaid', 'data-op-composer-scrim', 'data-op-thread-scroller', 'data-op-scroller-fade',
   'data-op-composer-empty-sibling', 'data-op-composer-disclaimer', 'data-op-thread-spacer',
-  'data-op-composer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
+  'data-op-composer-surface', 'data-op-composer-drawer', 'data-op-composer-drawer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
   'data-op-composer-trailing', 'data-op-composer-toolbar', 'data-op-composer-add', 'data-op-model-capsule',
   'data-op-model-capsule-item', 'data-op-composer-primary-action', 'data-op-composer-attachment',
   'data-op-composer-chip', 'data-op-composer-backdrop', 'data-op-sidebar-surface', 'data-op-sidebar-active', 'data-op-sidebar-active-tile'
@@ -572,5 +572,75 @@ export async function checkBottomDock(suite) {
     await assertNoRuntimeResidue(page, `${engine} chatgpt Dots stop()`);
     assert.deepEqual(errors, []);
     console.log(`PASS ${engine} chatgpt Dots bottom dock: zero-overlap across profile closed/open x 1707/1280/820 x standard/wide/full, 5-10px gap & clean teardown`);
+  });
+
+  // v0.4.7 #64: ChatGPT Work Utility drawer leaves #op-bottom-dock unaffected with zero overlap & clean teardown.
+  await onLiveFixture(suite, 'chatgpt', { failure: 'chatgpt-work-drawer-bottom-dock-failure', colorScheme: 'dark' }, async ({ page, errors }) => {
+    const s = LIVE_SELECTORS.chatgpt;
+    await applyChatGPTWorkUtilityDrawer(page, { enabled: true });
+    await injectExtension(page, suite, { waitFor: '#op-bottom-dock' });
+    await page.waitForFunction(sel => document.querySelector(sel)?.getAttribute('data-op-composer-drawer') === 'true', s.workUtilityDrawer);
+    await settle(page);
+
+    for (const viewport of VIEWPORTS) {
+      await page.setViewportSize(viewport);
+      await settle(page);
+      for (const preset of PRESETS) {
+        await patchConfig(page, { contentWidth: preset });
+        await page.waitForFunction(value => document.documentElement.getAttribute('data-op-content-width') === value, preset);
+        await settle(page);
+        const label = `${engine} chatgpt Work drawer dock ${viewport.width}x${viewport.height} ${preset}`;
+        const geom = await page.evaluate(({ cardSel, drawerSurfaceSel, suggSel, cornerSel }) => {
+          const box = node => {
+            if (!node) return null;
+            const r = node.getBoundingClientRect();
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+          };
+          const hitOk = node => {
+            if (!node) return false;
+            const r = node.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return Boolean(hit && (hit === node || node.contains(hit)));
+          };
+          const dock = document.querySelector('#op-bottom-dock');
+          const drawerSurface = document.querySelector(drawerSurfaceSel);
+          return {
+            vw: document.documentElement.clientWidth || window.innerWidth,
+            vh: document.documentElement.clientHeight || window.innerHeight,
+            dock: box(dock),
+            composer: box(document.querySelector(cardSel)),
+            drawer: box(drawerSurface),
+            suggestions: box(document.querySelector(suggSel)),
+            corner: box(document.querySelector(cornerSel)),
+            widthBtnHit: hitOk(dock?.querySelector('.op-width-toggle')),
+            vialBtnHit: hitOk(dock?.querySelector('.op-vial-pill')),
+            drawerBtnHit: hitOk(drawerSurface?.querySelector('button'))
+          };
+        }, { cardSel: s.nextGenComposerLayout, drawerSurfaceSel: s.workUtilityDrawerSurface, suggSel: s.workSuggestions, cornerSel: s.cornerFloat });
+
+        assert.ok(geom.dock, `${label}: #op-bottom-dock exists`);
+        assert.ok(geom.dock.left >= 7.5 && geom.dock.right <= geom.vw - 7.5 && geom.dock.top >= 7.5 && geom.dock.bottom <= geom.vh - 7.5, `${label}: dock inside viewport`);
+        assert.equal(rectsOverlap(geom.dock, geom.composer, 0), false, `${label}: dock does not overlap Composer Surface`);
+        assert.equal(rectsOverlap(geom.dock, geom.drawer, 0), false, `${label}: dock does not overlap Work Utility drawer`);
+        assert.equal(rectsOverlap(geom.dock, geom.suggestions, 0), false, `${label}: dock does not overlap below-drawer suggestions`);
+        assert.equal(rectsOverlap(geom.dock, geom.corner, 0), false, `${label}: dock does not overlap corner float`);
+        assert.equal(geom.widthBtnHit, true, `${label}: width toggle clickable`);
+        assert.equal(geom.vialBtnHit, true, `${label}: vial pill clickable`);
+        assert.equal(geom.drawerBtnHit, true, `${label}: Work drawer button clickable`);
+      }
+    }
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await patchConfig(page, { enabled: false }, () => !document.documentElement.hasAttribute('data-op-enabled'));
+    await settle(page);
+    await assertNoRuntimeResidue(page, `${engine} chatgpt Work drawer disable`);
+
+    await patchConfig(page, { enabled: true }, () => document.querySelector('#op-bottom-dock'));
+    await settle(page);
+    await page.evaluate(() => window.ObsidianPrismRuntime.stop());
+    await settle(page);
+    await assertNoRuntimeResidue(page, `${engine} chatgpt Work drawer stop()`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Work drawer bottom dock: unaffected across 1707/1280/820 x standard/wide/full & zero-residue teardown`);
   });
 }

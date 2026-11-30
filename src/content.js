@@ -130,6 +130,8 @@
     'data-op-composer-disclaimer',
     'data-op-thread-spacer',
     'data-op-composer-surface',
+    'data-op-composer-drawer',
+    'data-op-composer-drawer-surface',
     'data-op-composer-compact',
     'data-op-composer-compact-grid',
     'data-op-composer-grid',
@@ -1544,6 +1546,9 @@
       }
       if (cfg.composerRestyle) {
         add(composer,'data-op-composer-surface');
+        const drawer = adapter.composerDrawer?.(composer) || null;
+        add(drawer?.container,'data-op-composer-drawer');
+        add(drawer?.surface,'data-op-composer-drawer-surface');
         // v0.3.1 #19 / v0.4.6 #59: host grid is rearranged by CSS only, never re-parented.
         // Dots single-line composers without Model Capsule stay compact single-line; standard composers use two-row.
         if (compactSingleLine) {

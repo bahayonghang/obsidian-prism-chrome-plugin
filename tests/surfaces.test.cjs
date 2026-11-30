@@ -1224,7 +1224,7 @@ test('v0.4.0 handover: same-realm double-injection keeps active marks flicker-fr
     'data-op-code-header', 'data-op-code-icon-fill', 'data-op-code-icon-stroke',
     'data-op-composer-dock', 'data-op-thread-footer', 'data-op-composer-overlaid', 'data-op-composer-scrim', 'data-op-thread-scroller', 'data-op-scroller-fade',
     'data-op-composer-empty-sibling', 'data-op-composer-disclaimer', 'data-op-thread-spacer',
-    'data-op-composer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
+    'data-op-composer-surface', 'data-op-composer-drawer', 'data-op-composer-drawer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
     'data-op-composer-trailing', 'data-op-composer-toolbar', 'data-op-composer-add', 'data-op-model-capsule',
     'data-op-model-capsule-item', 'data-op-composer-primary-action', 'data-op-composer-attachment',
     'data-op-composer-chip', 'data-op-composer-backdrop', 'data-op-sidebar-surface', 'data-op-sidebar-active', 'data-op-sidebar-active-tile'
@@ -2716,4 +2716,78 @@ test('v0.4.6 #59: runtime marks Dots compact single-line composer, canvas shells
   assert.equal(panel.getAttribute('data-op-side-panel'), null);
   assert.equal(e.docEl.style.getPropertyValue('--op-reading-width'), '');
   assert.equal(e.docEl.style.getPropertyValue('--op-dock-offset-x'), '');
+});
+
+test('v0.4.7 #64: runtime marks Work Utility drawer & surface reversibly, clears on composerRestyle/Native Palette/disable/handover/stop, and leaves Chat/Dots/Gemini unmarked', async () => {
+  let activeDrawer = null;
+  const ctx = createRuntimeDom({ composerRestyle: true, palette: 'obsidian', themeMode: 'dark' }, {
+    host: 'chatgpt',
+    adapterExtra: {
+      composerDrawer: () => activeDrawer
+    }
+  });
+  const e = Object.fromEntries(ctx.elements);
+  const drawerEl = ctx.makeEl('div');
+  const drawerSurfaceEl = ctx.makeEl('div', { role: 'group' });
+  drawerEl.append(drawerSurfaceEl);
+  e.composer.append(drawerEl);
+  activeDrawer = { container: drawerEl, surface: drawerSurfaceEl };
+
+  ctx.runtime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true', 'marks drawer container with data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), 'true', 'marks drawer surface with data-op-composer-drawer-surface');
+
+  // composerRestyle: false clears both marks
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: false } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'composerRestyle: false clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'composerRestyle: false clears data-op-composer-drawer-surface');
+
+  // Re-enable composerRestyle -> re-applies; Native Palette -> clears both
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), 'true');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'host', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'Native Palette clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'Native Palette clears data-op-composer-drawer-surface');
+
+  // Re-enable -> handover reload adopts marks cleanly -> site disable, extension disable, and stop() leave zero residue
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  clearRuntimeGlobal(ctx);
+  ctx.h.load('src/content.js');
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true', 'handover preserves data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), 'true', 'handover preserves data-op-composer-drawer-surface');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, enableChatGPT: false, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'site disable after handover clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'site disable after handover clears data-op-composer-drawer-surface');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, enableChatGPT: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true');
+  ctx.h.context.ObsidianPrismRuntime.stop();
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'stop() clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'stop() clears data-op-composer-drawer-surface');
+
+  // Chat / Dots / Gemini without drawer produce zero drawer marks
+  for (const [label, host, extra] of [
+    ['Chat', 'chatgpt', { composerDrawer: () => null }],
+    ['Dots', 'chatgpt', { isCompactSingleLineComposer: () => true, composerDrawer: () => null }],
+    ['Gemini', 'gemini', { composerDrawer: () => null }]
+  ]) {
+    const other = createRuntimeDom({ composerRestyle: true, palette: 'obsidian', themeMode: 'dark' }, { host, adapterExtra: extra });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const marked = [...other.elements.values()].filter(el =>
+      el?.getAttribute?.('data-op-composer-drawer') === 'true' || el?.getAttribute?.('data-op-composer-drawer-surface') === 'true'
+    );
+    assert.equal(marked.length, 0, `${label}: zero drawer marks`);
+    other.runtime.stop();
+  }
 });
