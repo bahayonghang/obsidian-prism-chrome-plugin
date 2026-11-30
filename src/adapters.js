@@ -40,7 +40,12 @@
        * #thread-bottom column wrapper, and keeps direct-form fallback if #thread-bottom > form exists. */
       contentWidth: {
         native: 768,
-        targets: ['main', '[class*="transcriptContent"]'],
+        targets: [
+          'main',
+          '[class*="transcriptContent"]',
+          'main [class*="--thread-content-responsive-max-width"]',
+          'main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"])'
+        ],
         userTurnTargets: [
           '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
           '[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])',
@@ -60,7 +65,8 @@
           '#thread-bottom > form[data-chatgpt-composer]',
           '[data-thread-composer-backdrop="true"]',
           '[data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer])',
-          '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]'
+          '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]',
+          'main [class*="--thread-content-responsive-max-width"] :has(> form[data-chatgpt-composer]):not([data-thread-composer-backdrop="true"]):not([data-thread-composer-backdrop="true"] *):not(#thread-bottom):not(#thread-bottom *)'
         ]
       },
       threadColumns: '[class*="transcriptContent"], .thread, [data-testid="conversation-thread"], [class*="thread-content"]',
@@ -70,6 +76,8 @@
       // (2026-11-22) saw only the column tracks, so an unnamed grid falls back to structural slots.
       composerGridAreas: ['leading', 'primary', 'trailing'],
       composerGridSlots: true,
+      compactSingleLineComposer: true,
+      canvasShellWalk: true,
       tailSpacers: '[data-testid="conversation-turn-spacer"], .thread-bottom-spacer',
       sidebars: ['#stage-slideover-sidebar', '#stage-sidebar', '#app-rail', '[data-testid="app-rail"]', '[data-testid="app-sidebar"]', '[data-testid="history-sidebar"]', '[data-testid="sidebar"]', '[data-testid="sidebar-container"]', '[data-testid="stage-thread-flyout"]', '[data-testid="conversation-history"]', '[data-testid="chat-history"]'],
       sidebarLinks: 'a[href^="/c/"],a[href^="/g/"],a[href^="/project/"]',
@@ -674,16 +682,37 @@
     };
     // Native fade siblings may sit above the shell, inside dock surfaces, or as adjacent wrappers
     // in outerDock.parentElement. Protected surfaces (composer/card/attachments/dialogs/menus) are never returned.
+    const hasConversation = Boolean((composer.ownerDocument || global.document)?.querySelector?.(MESSAGE_AREAS));
+    const isOpaqueOrGradientPaint = style => {
+      if (!style) return false;
+      if (style.backgroundImage && style.backgroundImage !== 'none') return true;
+      const bg = String(style.backgroundColor || '').trim();
+      return Boolean(bg && !/^(?:transparent|rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\))$/i.test(bg));
+    };
+    const paintsSelfOrPseudo = node => {
+      const s = view.getComputedStyle(node);
+      if (isOpaqueOrGradientPaint(s)) return true;
+      for (const pseudo of ['::before', '::after']) {
+        const ps = view.getComputedStyle(node, pseudo);
+        if (ps && ps.content && ps.content !== 'none' && ps.content !== 'normal' && isOpaqueOrGradientPaint(ps)) return true;
+      }
+      return false;
+    };
     for (const surface of [...surfaces]) {
       const bounds = surface.getBoundingClientRect();
       const maxHeight = Math.max(bounds.height + 160, viewportHeight * 0.48);
       for (const child of surface.children) {
-        if (!child.matches('div,span') || !isEmptyFadeBox(child)) continue;
+        if (!child.matches('div,span') || isProtectedBackdrop(child) || !isEmptyFadeBox(child)) continue;
+        if (child.querySelector?.(MESSAGE_AREAS) || child.querySelector?.(OVERLAY_EXCLUDED)) continue;
+        if (spec.attachments && child.querySelector?.(spec.attachments)) continue;
         const style = view.getComputedStyle(child);
-        if (!['absolute','fixed'].includes(style.position) ||
-            (style.pointerEvents !== 'none' && child.getAttribute('aria-hidden') !== 'true')) continue;
+        if (!style || style.display === 'none' || !['absolute','fixed'].includes(style.position)) continue;
+        const passiveFade = style.pointerEvents === 'none' || child.getAttribute('aria-hidden') === 'true';
+        const paintedBand = hasConversation && (child.getAttribute('data-op-composer-backdrop') === 'true' || paintsSelfOrPseudo(child));
+        if (!passiveFade && !paintedBand) continue;
         const rect = child.getBoundingClientRect();
-        if (rect.width >= bounds.width * .8 && rect.height > 0 && rect.height <= bounds.height + 80 &&
+        const bandHeightCap = paintedBand ? Math.min(maxHeight, Math.max(bounds.height + 80, 160)) : bounds.height + 80;
+        if (rect.width >= bounds.width * .8 && rect.height > 0 && rect.height <= bandHeightCap &&
             rect.right > bounds.left && rect.left < bounds.right && rect.bottom >= bounds.top - 80 && rect.top <= bounds.bottom + 1) {
           surfaces.push(child);
         }
@@ -1435,6 +1464,70 @@
     if (!composer) return null;
     return (spec?.composerCard && composer.closest?.(spec.composerCard)) || composer;
   }
+  function isCompactSingleLineComposer(spec, composer, grid, modelTrigger) {
+    if (!spec?.compactSingleLineComposer || !composer || !grid?.element || isOwned(composer)) return false;
+    if (modelTrigger && (composer === modelTrigger || composer.contains?.(modelTrigger))) return false;
+    if (composer.querySelector?.('button[data-selected-reasoning-effort],[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"]')) return false;
+    const addTrigger = findComposerAddTrigger(spec, composer);
+    if (findComposerChips(spec, composer, addTrigger, modelTrigger).length) return false;
+    const trailing = grid.trailing || grid.slots?.trailing || null;
+    return Boolean(addTrigger && trailing && hasOtherVisibleControl(trailing, null));
+  }
+  const isOpaqueCanvasBg = bg => {
+    const value = String(bg || '').trim();
+    return Boolean(value && !/^(?:transparent|rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\))$/i.test(value));
+  };
+  function findCanvasShells(spec, primary, scroller, composer) {
+    if (!spec?.canvasShellWalk || !primary || !scroller || isOwned(primary) || isOwned(scroller)) return [];
+    if (scroller === primary || !primary.contains?.(scroller)) return [];
+    const doc = scroller.ownerDocument || primary.ownerDocument || global.document;
+    if (doc && [doc.scrollingElement, doc.documentElement, doc.body].includes(scroller)) return [];
+    const view = doc?.defaultView || global;
+    if (!view?.getComputedStyle) return [];
+    const sRect = normalizeBox(scroller.getBoundingClientRect?.());
+    if (!sRect) return [];
+    const composerCard = findComposerCard(spec, composer);
+    const shells = [];
+    for (let node = scroller.parentElement, depth = 0; node && node !== primary && depth < 10; node = node.parentElement, depth++) {
+      if (node.matches?.('main,[role="main"],body,html,aside,[role="complementary"],nav,[role="navigation"],dialog,[role="dialog"],[aria-modal="true"]')) break;
+      if (isOwned(node) || node === composer || node === composerCard || node.matches?.(OVERLAY_EXCLUDED)) continue;
+      if (node.querySelector?.('aside,[role="complementary"]')) break;
+      const cs = getStyle(node, view);
+      if (!cs || cs.display === 'none' || cs.display === 'contents') continue;
+      const alreadyMarked = node.getAttribute?.('data-op-canvas-shell') === 'true';
+      if (!alreadyMarked && !isOpaqueCanvasBg(cs.backgroundColor)) continue;
+      const r = normalizeBox(node.getBoundingClientRect?.());
+      if (!r) continue;
+      if (r.width >= sRect.width * 0.8 && r.height >= sRect.height * 0.8) shells.push(node);
+    }
+    return shells;
+  }
+  function findRightSidePanel(primary, scroller = null, composer = null) {
+    if (!primary || isOwned(primary) || typeof primary.querySelectorAll !== 'function') return null;
+    const view = primary.ownerDocument?.defaultView || global;
+    if (!view?.getComputedStyle) return null;
+    const mainRect = normalizeBox(primary.getBoundingClientRect?.());
+    if (!mainRect) return null;
+    for (const candidate of primary.querySelectorAll('aside, [role="complementary"]')) {
+      if (!candidate || isOwned(candidate)) continue;
+      if (candidate.closest?.(OVERLAY_EXCLUDED)) continue;
+      if (composer && (candidate === composer || candidate.contains?.(composer))) continue;
+      if (scroller && (candidate === scroller || candidate.contains?.(scroller))) continue;
+      if (!isVisible(candidate)) continue;
+      const r = normalizeBox(candidate.getBoundingClientRect?.());
+      if (!r) continue;
+      if (
+        r.width >= 120 &&
+        r.height >= mainRect.height * 0.5 &&
+        r.left > mainRect.left + 40 &&
+        r.right >= mainRect.right - 48 &&
+        (r.left + r.right) / 2 >= mainRect.left + mainRect.width * 0.5
+      ) {
+        return candidate;
+      }
+    }
+    return null;
+  }
   function findComposerPrimaryAction(spec, composer, addTrigger, modelTrigger, trailing) {
     if (!composer || isOwned(composer)) return null;
     const isCandidate = node => {
@@ -1779,15 +1872,16 @@
    * reserve; wide = (native + full) / 2, at most 1200px. Below a 900px viewport both fall back to
    * the main width minus 16px edges. The shift keeps a full column clear of the rail. */
   const READING_LAYOUT = Object.freeze({ leftEdge: 20, railReserve: 56, wideCap: 1200, narrowViewport: 900, narrowEdge: 16 });
-  function contentWidthTarget(nativeWidth, preset, mainWidth, viewportWidth) {
+  function contentWidthTarget(nativeWidth, preset, mainWidth, viewportWidth, options = {}) {
     if ((preset !== 'wide' && preset !== 'full') || !(mainWidth > 0) || !(nativeWidth > 0)) return null;
     const L = READING_LAYOUT;
+    const rightReserve = Number.isFinite(Number(options?.rightReserve)) ? Math.max(0, Number(options.rightReserve)) : L.railReserve;
     const round = value => Math.round(value * 100) / 100;
     if (viewportWidth < L.narrowViewport) return { width: round(Math.max(0, mainWidth - 2 * L.narrowEdge)), shift: 0 };
-    const full = Math.max(mainWidth - L.leftEdge - L.railReserve, Math.min(nativeWidth, mainWidth - 2 * L.narrowEdge));
+    const full = Math.max(mainWidth - L.leftEdge - rightReserve, Math.min(nativeWidth, mainWidth - 2 * L.narrowEdge));
     const width = preset === 'full' ? full : Math.min(L.wideCap, (nativeWidth + full) / 2, full);
     const gap = (mainWidth - width) / 2;
-    const shift = Math.min(0, Math.max(L.leftEdge - gap, gap - L.railReserve));
+    const shift = Math.min(0, Math.max(L.leftEdge - gap, gap - rightReserve));
     return { width: round(width), shift: round(shift) || 0 };
   }
   function normalizeBox(rect) {
@@ -1886,7 +1980,7 @@
     }
     return offset;
   }
-  function computeDockAvoidance({ viewport, dockSize, baseRight, baseBottom, composerRect, railRect, cornerObstacles = [], gap = 10 } = {}) {
+  function computeDockAvoidance({ viewport, dockSize, baseRight, baseBottom, composerRect, railRect, sidePanelRect = null, cornerObstacles = [], gap = 10 } = {}) {
     const vw = Number(viewport?.width) || 0;
     const vh = Number(viewport?.height) || 0;
     const dockW = Number(dockSize?.width) || 0;
@@ -1901,6 +1995,7 @@
     const boxFor = (x, y) => ({ left: baseBox.left - x, top: baseBox.top - y, right: baseBox.right - x, bottom: baseBox.bottom - y, width: dockW, height: dockH });
     const comp = normalizeBox(composerRect);
     const rail = normalizeBox(railRect);
+    const sidePanel = normalizeBox(sidePanelRect);
     const corners = (Array.isArray(cornerObstacles) ? cornerObstacles : []).map(normalizeBox).filter(Boolean);
     const shiftLeftOf = (obs, g = pad) => obs ? Math.max(0, Math.ceil(baseBox.right - (obs.left - g))) : 0;
     const shiftAboveOf = (obs, g = pad) => obs ? Math.max(0, Math.ceil(baseBox.bottom - (obs.top - g))) : 0;
@@ -1910,6 +2005,9 @@
     const maxAboveY = pushAwayFromObstacles(corners, 'y', Math.max(aboveComposerY, neededCornerUpY), boxFor, shiftAboveOf, pad);
     const railClearX = shiftLeftOf(rail);
     const aboveRailY = shiftAboveOf(rail);
+    const panelLeftX = shiftLeftOf(sidePanel);
+    const panelAndCornerX = Math.max(panelLeftX, neededCornerLeftX);
+    const panelAndRailX = Math.max(panelLeftX, railClearX);
     const composerLeftX = shiftLeftOf(comp);
     const bothClearX = Math.max(railClearX, neededCornerLeftX);
     const aboveAllY = Math.max(maxAboveY, aboveRailY);
@@ -1927,13 +2025,22 @@
       [bothClearX, aboveComposerY],
       [bothClearX, maxAboveY],
       [neededCornerLeftX, aboveComposerY],
+      [panelLeftX, 0],
+      [panelLeftX, aboveComposerY],
+      [panelLeftX, maxAboveY],
+      [panelAndCornerX, 0],
+      [panelAndCornerX, aboveComposerY],
+      [panelAndCornerX, maxAboveY],
+      [panelAndRailX, 0],
+      [panelAndRailX, aboveComposerY],
+      [panelAndRailX, maxAboveY],
       [0, Math.max(aboveComposerY, aboveRailY)],
       [0, aboveAllY],
       [composerLeftX, 0],
       [composerLeftX, neededCornerUpY]
     ];
     const inside = box => box.left >= margin - 0.5 && box.right <= vw - margin + 0.5 && box.top >= margin - 0.5 && box.bottom <= vh - margin + 0.5;
-    const isClear = box => inside(box) && boxOverlapArea(box, comp, pad) === 0 && boxOverlapArea(box, rail, pad) === 0 && corners.every(c => boxOverlapArea(box, c, pad) === 0);
+    const isClear = box => inside(box) && boxOverlapArea(box, comp, pad) === 0 && boxOverlapArea(box, rail, pad) === 0 && boxOverlapArea(box, sidePanel, pad) === 0 && corners.every(c => boxOverlapArea(box, c, pad) === 0);
     const seen = new Set();
     for (const [rx, ry] of rawCandidates) {
       const x = Math.max(0, Math.round(rx));
@@ -1954,6 +2061,8 @@
     const fallbackPool = [
       ...rawCandidates,
       [shiftLeftOf(rail, 0), shiftAboveOf(comp, 0)],
+      [shiftLeftOf(sidePanel, 0), shiftAboveOf(comp, 0)],
+      [shiftLeftOf(sidePanel, 0), 0],
       [0, shiftAboveOf(comp, 0)],
       [cornerLeftTight, 0],
       [0, cornerUpTight],
@@ -1964,6 +2073,7 @@
     ];
     const weightedOverlap = (box, p) =>
       10 * boxOverlapArea(box, comp, p) +
+      10 * boxOverlapArea(box, sidePanel, p) +
       10 * corners.reduce((sum, c) => sum + boxOverlapArea(box, c, p), 0) +
       4 * boxOverlapArea(box, rail, p);
     let best = { offsetX: clampX(0), offsetY: clampY(0) };
@@ -2073,6 +2183,22 @@
         return findComposerBelowSiblings(comp, resolvedDock, primary, allMessages[allMessages.length - 1] || null);
       },
       composerGrid,
+      isCompactSingleLineComposer: (composer, grid, modelTrigger) => {
+        const comp = composer === undefined ? composerSurface() : composer;
+        const resolvedGrid = grid === undefined ? composerGrid(comp) : grid;
+        const resolvedModel = modelTrigger === undefined ? modelSelectorTrigger() : modelTrigger;
+        return isCompactSingleLineComposer(spec, comp, resolvedGrid, resolvedModel);
+      },
+      canvasShellSurfaces: (primary, scroller, composer) => {
+        const resolvedPrimary = primary === undefined ? primarySurface() : primary;
+        const comp = composer === undefined ? composerSurface() : composer;
+        return findCanvasShells(spec, resolvedPrimary, scroller, comp);
+      },
+      rightSidePanel: (primary, scroller, composer) => {
+        const resolvedPrimary = primary === undefined ? primarySurface() : primary;
+        const comp = composer === undefined ? composerSurface() : composer;
+        return findRightSidePanel(resolvedPrimary, scroller, comp);
+      },
       composerEmptyHeaders: (composer, grid) => {
         const comp = composer === undefined ? composerSurface() : composer;
         const resolvedGrid = grid === undefined ? composerGrid(comp) : grid;

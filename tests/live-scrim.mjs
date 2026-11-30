@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { onLiveFixture, injectExtension as injectRuntime, patchConfig, settle as frames, applyChatGPTBottomVariants, LIVE_SELECTORS } from './live-fixtures.mjs';
+import { onLiveFixture, injectExtension as injectRuntime, patchConfig, settle as frames, applyChatGPTBottomVariants, applyChatGPTDotsView, toggleChatGPTDotsProfilePanel, dotsRegions, LIVE_SELECTORS } from './live-fixtures.mjs';
 import { capturePixels, regionStats, channelGap } from './measure.mjs';
 import { checkChatGPTThreadFooter } from './live-footer.mjs';
 
@@ -1258,4 +1258,192 @@ export async function checkLiveComposerScrim(options) {
   await checkGeminiOverlay(options);
   // v0.4.3 #41 live ChatGPT thread footer (2026-11-24 facts)
   await checkChatGPTThreadFooter(options);
+  // v0.4.6 #59 ChatGPT Dots 78px sibling band, 3 opaque canvas shells, flex-column ::after clearance & bottom gap
+  await checkChatGPTDotsScrimAndCanvas(options);
+}
+
+async function checkChatGPTDotsScrimAndCanvas(suite) {
+  const { engine, artifacts } = suite;
+  const host = 'chatgpt';
+  const s = LIVE_SELECTORS.chatgpt;
+  const initial = { ...PALETTES[0].patch, ambientStyle: 'none', ambientTexture: 'off', motionLevel: 'off', contentWidth: 'standard' };
+  const lum = c => {
+    const lin = v => { const n = v / 255; return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  };
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+  await onLiveFixture(suite, host, { failure: 'chatgpt-dots-scrim-failure', colorScheme: 'dark', initial }, async ({ page, errors }) => {
+    await applyChatGPTDotsView(page, { enabled: true, profileOpen: false, sendDisabled: false });
+    await scrollToEnd(page, host);
+    const native = {
+      attributes: await attributeSnapshot(page, host),
+      domOrder: await domOrderSnapshot(page, host),
+      bottomGap: await composerBottomGap(page, host),
+      regions: await dotsRegions(page)
+    };
+    const nativeLeft = (await regionStats(page, native.regions.left)).mean;
+    const nativeAbove = (await regionStats(page, native.regions.above)).mean;
+    assert.ok(channelGap(nativeLeft, { r: 14, g: 14, b: 14 }) <= 3, `${engine} Dots native: 78px opaque dark band visible beside composer`);
+    assert.ok(channelGap(nativeAbove, { r: 33, g: 33, b: 33 }) <= 3, `${engine} Dots native: opaque dark shell 3 visible above footer`);
+    near(native.bottomGap, 16.6, 1.2, `${engine} Dots native bottom gap`);
+
+    await injectExtension(page, suite);
+    await page.waitForFunction(() => document.querySelector('.dots-footer-gradient-backdrop')?.getAttribute('data-op-composer-backdrop') === 'true');
+    await frames(page);
+
+    for (const pal of PALETTES) {
+      const label = `${engine} chatgpt Dots scrim/canvas ${pal.name}`;
+      await applyPalette(page, pal, '', { ambientStyle: 'none' });
+      await scrollToEnd(page, host);
+
+      // 1) 78px sibling band & 3 opaque canvas shells cleared -> all 4 palettes shine through uniformly
+      const cssCheck = await page.evaluate(sels => {
+        const band = document.querySelector(sels.dotsFooterBackdrop);
+        const shells = [...document.querySelectorAll(sels.dotsCanvasShells)];
+        const scroller = document.querySelector(sels.scroller);
+        const after = getComputedStyle(scroller, '::after');
+        const scs = getComputedStyle(scroller);
+        const bottomWrap = document.querySelector(sels.dotsBottomWrap);
+        const composer = document.querySelector(sels.composer);
+        const lastTurn = document.querySelector('[data-turn-key]:last-of-type');
+        const lastBody = lastTurn?.querySelector('[data-markdown-text-style="assistant-message"]');
+        const lastActions = lastTurn?.querySelector('.turn-actions');
+        const lastBtn = lastActions?.querySelector('button');
+        const btnRect = lastBtn?.getBoundingClientRect();
+        const hit = btnRect ? document.elementFromPoint(btnRect.left + btnRect.width / 2, btnRect.top + btnRect.height / 2) : null;
+        return {
+          bandBg: getComputedStyle(band).backgroundColor,
+          bandImg: getComputedStyle(band).backgroundImage,
+          shellBgs: shells.map(el => getComputedStyle(el).backgroundColor),
+          shellMarks: shells.map(el => el.getAttribute('data-op-canvas-shell')),
+          scrollerFadeAttr: scroller.getAttribute('data-op-scroller-fade'),
+          scrollerMask: scs.maskImage || 'none',
+          scrollerWebkitMask: scs.webkitMaskImage || 'none',
+          afterHeight: Math.round((parseFloat(after.height) || 0) * 10) / 10,
+          afterFlexShrink: after.flexShrink,
+          clearanceVar: Math.round((parseFloat(document.documentElement.style.getPropertyValue('--op-dock-clearance')) || 0) * 10) / 10,
+          bottomWrapHeight: Math.round(bottomWrap.getBoundingClientRect().height * 10) / 10,
+          bottomGap: Math.round((window.innerHeight - composer.getBoundingClientRect().bottom) * 10) / 10,
+          composerTop: composer.getBoundingClientRect().top,
+          lastBodyBottom: lastBody.getBoundingClientRect().bottom,
+          lastActionsBottom: lastActions.getBoundingClientRect().bottom,
+          lastBtnHit: Boolean(hit && lastBtn && (hit === lastBtn || lastBtn.contains(hit)))
+        };
+      }, s);
+
+      assert.equal(cssCheck.bandBg, 'rgba(0, 0, 0, 0)', `${label}: 78px sibling band backgroundColor transparent`);
+      assert.equal(cssCheck.bandImg, 'none', `${label}: 78px sibling band backgroundImage cleared`);
+      assert.deepEqual(cssCheck.shellBgs, ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], `${label}: all 3 nested canvas shells transparent`);
+      assert.deepEqual(cssCheck.shellMarks, ['true', 'true', 'true'], `${label}: all 3 nested canvas shells reversibly marked`);
+      assert.equal(cssCheck.scrollerFadeAttr, null, `${label}: flex-column Dots scroller skips data-op-scroller-fade`);
+      assert.equal(cssCheck.scrollerMask, 'none', `${label}: hard bottom mask-image cleared`);
+      assert.equal(cssCheck.scrollerWebkitMask, 'none', `${label}: hard bottom webkit-mask-image cleared`);
+      assert.equal(cssCheck.afterFlexShrink, '0', `${label}: scroller ::after carries flex-shrink: 0`);
+      assert.ok(cssCheck.clearanceVar >= 48, `${label}: --op-dock-clearance set (${cssCheck.clearanceVar}px)`);
+      near(cssCheck.afterHeight, cssCheck.clearanceVar, 1, `${label}: flex-column scroller ::after height equals --op-dock-clearance`);
+      assert.equal(cssCheck.bottomWrapHeight, 0, `${label}: extra 12px bottom wrapper collapsed to 0px`);
+      assert.ok(cssCheck.bottomGap >= 5 && cssCheck.bottomGap <= 10, `${label}: bottom gap in 5-10px (got ${cssCheck.bottomGap}px)`);
+      assert.ok(cssCheck.lastBodyBottom <= cssCheck.composerTop + 0.5, `${label}: last reply body sits above Composer Surface`);
+      assert.ok(cssCheck.lastActionsBottom <= cssCheck.composerTop + 0.5, `${label}: last reply actions sit above Composer Surface`);
+      assert.equal(cssCheck.lastBtnHit, true, `${label}: last reply action button is clickable`);
+      await page.locator('[data-turn-key]:last-of-type .turn-actions button').first().click({ trial: true });
+
+      // 2) Pixel verification: canvas color shows through left/above composer, and Ambient Stage aurora shines through seamlessly
+      const canvas = await canvasColor(page);
+      const regions = await dotsRegions(page);
+      const flatLeft = (await regionStats(page, regions.left)).mean;
+      const flatAbove = (await regionStats(page, regions.above)).mean;
+      assert.ok(channelGap(flatAbove, canvas) <= 4, `${label}: canvas shines through cleared shells (${fmt(flatAbove)} vs ${fmt(canvas)})`);
+      assert.ok(channelGap(flatLeft, flatAbove) <= 3, `${label}: cleared 78px sibling band beside composer matches canvas above (${fmt(flatLeft)} vs ${fmt(flatAbove)})`);
+
+      await applyPalette(page, pal, '', { ambientStyle: 'aurora' });
+      const litLeft = (await regionStats(page, regions.left)).mean;
+      const litAbove = (await regionStats(page, regions.above)).mean;
+      assert.ok(blueness(litAbove) - blueness(flatAbove) >= 2, `${label}: aurora shines through cleared canvas shells (${fmt(flatAbove)} -> ${fmt(litAbove)})`);
+      assert.ok(blueness(litLeft) - blueness(flatLeft) >= 2, `${label}: aurora shines through cleared 78px band (${fmt(flatLeft)} -> ${fmt(litLeft)})`);
+
+      // 3) Right profile side panel remains legible (>= 4.5:1 text contrast) across dark and light palettes
+      await toggleChatGPTDotsProfilePanel(page, true);
+      await page.waitForFunction(sel => document.querySelector(sel)?.getAttribute('data-op-side-panel') === 'true', s.dotsProfilePanel);
+      await frames(page);
+      const panelContrast = await page.locator(s.dotsProfilePanel).evaluate(panel => {
+        const ps = getComputedStyle(panel);
+        const title = panel.querySelector('.dots-profile-title');
+        const btn = panel.querySelector('button');
+        return {
+          bg: ps.backgroundColor,
+          titleColor: getComputedStyle(title).color,
+          btnBg: getComputedStyle(btn).backgroundColor,
+          btnColor: getComputedStyle(btn).color
+        };
+      });
+      assert.ok(ratio(rgb(panelContrast.titleColor), rgb(panelContrast.bg)) >= 4.5, `${label}: profile panel heading contrast >= 4.5:1 (${panelContrast.titleColor} on ${panelContrast.bg})`);
+      assert.ok(ratio(rgb(panelContrast.btnColor), rgb(panelContrast.btnBg)) >= 4.5, `${label}: profile panel button contrast >= 4.5:1 (${panelContrast.btnColor} on ${panelContrast.btnBg})`);
+      if (engine === 'chromium' && (pal.name === 'obsidian' || pal.name === 'crystal')) {
+        await page.screenshot({ path: path.join(artifacts, `${engine}-chatgpt-dots-${pal.name}.png`) });
+      }
+      await toggleChatGPTDotsProfilePanel(page, false);
+      assert.deepEqual(await domOrderSnapshot(page, host), native.domOrder, `${label}: zero DOM reparenting`);
+    }
+
+    // 4) Home State (no turns): 78px sibling gradient band stays native; restoring turns clears it again
+    await applyPalette(page, PALETTES[0], '', { ambientStyle: 'none' });
+    await page.evaluate(() => {
+      const turns = [...document.querySelectorAll('[data-turn-key]')];
+      window.__dotsHomeTurns = turns.map(node => ({ parent: node.parentElement, node }));
+      for (const node of turns) node.remove();
+    });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-op-home') === 'true');
+    await frames(page);
+    const homeBand = await page.locator(s.dotsFooterBackdrop).evaluate(el => ({
+      attr: el.getAttribute('data-op-composer-backdrop'),
+      img: getComputedStyle(el).backgroundImage
+    }));
+    assert.equal(homeBand.attr, null, `${engine} Dots Home State: 78px sibling band is not marked`);
+    assert.match(homeBand.img, /linear-gradient/, `${engine} Dots Home State: 78px sibling band preserves native gradient`);
+    await page.evaluate(() => {
+      for (const { parent, node } of window.__dotsHomeTurns) parent.append(node);
+      delete window.__dotsHomeTurns;
+      ObsidianPrismRuntime.refresh();
+    });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-op-home') === 'false' && document.querySelector('.dots-footer-gradient-backdrop')?.getAttribute('data-op-composer-backdrop') === 'true');
+    await frames(page);
+
+    // 5) composerRestyle: false restores native bottom gap while keeping scrim/shells cleared; Native Palette, disable, and stop() restore 100% native
+    await patchConfig(page, { composerRestyle: false }, () => document.documentElement.getAttribute('data-op-composer') === 'false');
+    near(await composerBottomGap(page, host), native.bottomGap, 1.0, `${engine} Dots composerRestyle:false restores native ~16.6px bottom gap`);
+    await patchConfig(page, { composerRestyle: true }, () => document.documentElement.getAttribute('data-op-composer') === 'true');
+
+    for (const [name, off, on] of [
+      ['Native Palette', { palette: 'host' }, { palette: 'obsidian' }],
+      ['site disabled', { enableChatGPT: false }, { enableChatGPT: true }],
+      ['extension disabled', { enabled: false }, { enabled: true }]
+    ]) {
+      await patchConfig(page, off);
+      await page.waitForFunction(sel => !document.querySelector(sel)?.hasAttribute('data-op-canvas-shell'), s.dotsCanvasShells);
+      await frames(page);
+      const restored = await page.evaluate(sels => ({
+        bandImg: getComputedStyle(document.querySelector(sels.dotsFooterBackdrop)).backgroundImage,
+        shellBgs: [...document.querySelectorAll(sels.dotsCanvasShells)].map(el => getComputedStyle(el).backgroundColor),
+        scrollerMask: getComputedStyle(document.querySelector(sels.scroller)).maskImage || getComputedStyle(document.querySelector(sels.scroller)).webkitMaskImage
+      }), s);
+      assert.match(restored.bandImg, /linear-gradient/, `${engine} Dots ${name}: restores native 78px gradient band`);
+      assert.deepEqual(restored.shellBgs, ['rgb(24, 24, 24)', 'rgb(29, 29, 29)', 'rgb(33, 33, 33)'], `${engine} Dots ${name}: restores 3 native opaque dark canvas shells`);
+      assert.match(restored.scrollerMask, /linear-gradient/, `${engine} Dots ${name}: restores native scroller fade mask`);
+      near(await composerBottomGap(page, host), native.bottomGap, 1.0, `${engine} Dots ${name}: restores native bottom gap`);
+      if (name !== 'Native Palette') assert.deepEqual(await attributeSnapshot(page, host), native.attributes, `${engine} Dots ${name}: zero attribute residue`);
+      await patchConfig(page, on);
+      await page.waitForFunction(sel => document.querySelector(sel)?.getAttribute('data-op-canvas-shell') === 'true', s.dotsCanvasShells);
+      await frames(page);
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await frames(page);
+    assert.deepEqual(await attributeSnapshot(page, host), native.attributes, `${engine} Dots stop(): zero attribute residue`);
+    assert.deepEqual(await domOrderSnapshot(page, host), native.domOrder, `${engine} Dots stop(): DOM order intact`);
+    near(await composerBottomGap(page, host), native.bottomGap, 1.0, `${engine} Dots stop(): restores native bottom gap`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Dots scrim, 3 canvas shells, aurora, flex-column ::after clearance, 5-10px gap, profile panel contrast & full restore`);
+  });
 }

@@ -2368,3 +2368,178 @@ test('v0.4.6 #58: activeModelLabel skips hidden Work reasoning-effort slots, sep
     assert.equal(A.forHost('gemini', doc).activeModelLabel(), 'Pro');
   }
 });
+
+test('v0.4.6 #59: Dots adapter detects compact single-line composer (no Model Capsule), 78px sibling gradient band, 3 opaque canvas shells, right profile panel, and dock avoidance', () => {
+  const A = adapters();
+  const buildDots = ({ withModelCapsule = false, withTurn = true, profileOpen = false, host = 'chatgpt' } = {}) => {
+    const { doc, body, el } = makeDoc(host);
+    const main = el('main', { id: 'main' }, { rect: { left: 260, top: 0, right: 1540, bottom: 900, width: 1280, height: 900 } });
+    const workspace = el('div', { class: 'dots-workspace-layout' }, { rect: { left: 260, top: 52, right: 1540, bottom: 900, width: 1280, height: 848 } });
+    const paneW = profileOpen ? 920 : 1280;
+    const paneR = 260 + paneW;
+    const shell1 = el('div', { class: 'shell-1 [--thread-content-responsive-max-width:48rem]' }, {
+      rect: { left: 260, top: 52, right: paneR, bottom: 900, width: paneW, height: 848 },
+      style: { display: 'flex', visibility: 'visible', opacity: '1', position: 'static', backgroundColor: 'rgb(24, 24, 24)' }
+    });
+    const shell2 = el('div', { class: 'shell-2' }, {
+      rect: { left: 260, top: 52, right: paneR, bottom: 900, width: paneW, height: 848 },
+      style: { display: 'flex', visibility: 'visible', opacity: '1', position: 'static', backgroundColor: 'rgb(29, 29, 29)' }
+    });
+    const shell3 = el('div', { class: 'shell-3' }, {
+      rect: { left: 260, top: 52, right: paneR, bottom: 900, width: paneW, height: 848 },
+      style: { display: 'flex', visibility: 'visible', opacity: '1', position: 'relative', backgroundColor: 'rgb(33, 33, 33)' }
+    });
+    const scroller = el('div', { 'data-prism-test-scroller': '' }, {
+      rect: { left: 260, top: 52, right: paneR, bottom: 900, width: paneW, height: 848 },
+      style: { display: 'flex', flexDirection: 'column', overflowY: 'auto', visibility: 'visible', opacity: '1', position: 'static', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    });
+    if (withTurn) {
+      const turn = el('div', { 'data-turn-key': 't-1' });
+      const msg = el('div', { 'data-markdown-text-style': 'assistant-message' }, { textContent: 'Synthetic reply' });
+      turn.append(msg);
+      scroller.append(turn);
+    }
+    const footer = el('div', { class: 'dots-footer-container' }, {
+      rect: { left: 260, top: 841, right: paneR, bottom: 900, width: paneW, height: 59 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    });
+    const siblingBand = el('div', { class: 'dots-footer-gradient-backdrop' }, {
+      rect: { left: 260, top: 822, right: paneR, bottom: 900, width: paneW, height: 78 },
+      style: {
+        display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', pointerEvents: 'auto',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        backgroundImage: 'linear-gradient(to bottom, rgba(14, 14, 14, 0) 0%, rgb(14, 14, 14) 38%, rgb(14, 14, 14) 100%)'
+      }
+    });
+    const protectedDialog = el('div', { role: 'dialog' }, {
+      rect: { left: 260, top: 822, right: paneR, bottom: 900, width: paneW, height: 78 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', backgroundColor: 'rgb(20, 20, 20)' }
+    });
+    const protectedMenu = el('div', { role: 'menu' }, {
+      rect: { left: 260, top: 822, right: paneR, bottom: 900, width: paneW, height: 78 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', backgroundColor: 'rgb(20, 20, 20)' }
+    });
+    const protectedAtt = el('div', { class: 'file-tile_p4wt' }, {
+      rect: { left: 260, top: 822, right: paneR, bottom: 900, width: paneW, height: 48 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', backgroundColor: 'rgb(40, 40, 40)' }
+    });
+    const composerOuter = el('div', { class: 'dots-composer-outer' }, {
+      rect: { left: 260, top: 841, right: paneR, bottom: 900, width: paneW, height: 59 }
+    });
+    const composerWrapper = el('div', { class: 'dots-composer-wrapper' }, {
+      rect: { left: 496, top: 841, right: 1304, bottom: 883, width: 808, height: 42 }
+    });
+    const form = el('form', { 'data-chatgpt-composer': '' }, {
+      rect: { left: 516, top: 841, right: 1284, bottom: 883, width: 768, height: 42 }
+    });
+    const composer = el('div', { 'data-composer-layout': 'single-line' }, {
+      rect: { left: 516, top: 841, right: 1284, bottom: 883, width: 768, height: 42 }
+    });
+    const grid = el('div', { class: 'composerGrid' }, {
+      rect: { left: 522, top: 844, right: 1278, bottom: 880, width: 756, height: 36 },
+      style: { display: 'grid', visibility: 'visible', opacity: '1', position: 'static' }
+    });
+    const leading = el('div', { class: 'composer-leading' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'leading', gridColumnStart: 'leading' } });
+    const addBtn = el('button', { type: 'button', 'aria-label': 'Add files and more' });
+    leading.append(addBtn);
+    const primarySlot = el('div', { class: 'composer-primary' }, { style: { display: 'block', visibility: 'visible', opacity: '1', gridRowStart: 'primary', gridColumnStart: 'primary' } });
+    const editor = el('div', { id: 'prompt-textarea', contenteditable: 'true', role: 'textbox' });
+    primarySlot.append(editor);
+    const trailing = el('div', { class: 'composer-trailing' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'trailing', gridColumnStart: 'trailing' } });
+    const dictateBtn = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    const sendBtn = el('button', { type: 'button', 'data-testid': 'send-button', 'aria-label': 'Send prompt' });
+    if (withModelCapsule) {
+      const modelBtn = el('button', { type: 'button', 'aria-label': 'Select ChatGPT model', 'data-selected-reasoning-effort': 'high' }, { textContent: 'High' });
+      trailing.append(modelBtn);
+    }
+    trailing.append(dictateBtn, sendBtn);
+    grid.append(leading, primarySlot, trailing);
+    composer.append(grid);
+    form.append(composer);
+    composerWrapper.append(form);
+    const bottomWrap = el('div', { class: 'dots-composer-bottom-wrap' }, {
+      rect: { left: 260, top: 883, right: paneR, bottom: 895, width: paneW, height: 12 }
+    });
+    composerOuter.append(composerWrapper, bottomWrap);
+    footer.append(siblingBand, protectedDialog, protectedMenu, protectedAtt, composerOuter);
+    shell3.append(scroller, footer);
+    shell2.append(shell3);
+    shell1.append(shell2);
+    const profilePanel = el('aside', { role: 'complementary', 'aria-label': 'Profile panel' }, {
+      rect: profileOpen ? { left: 1180, top: 52, right: 1540, bottom: 900, width: 360, height: 848 } : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+      style: { display: profileOpen ? 'flex' : 'none', visibility: 'visible', opacity: '1', position: 'static', backgroundColor: 'rgb(22, 22, 22)' }
+    });
+    if (!profileOpen) profilePanel.setAttribute('hidden', '');
+    workspace.append(shell1, profilePanel);
+    main.append(workspace);
+    body.append(main);
+    return { doc, main, workspace, shell1, shell2, shell3, scroller, footer, siblingBand, protectedDialog, protectedMenu, protectedAtt, composer, grid, bottomWrap, profilePanel };
+  };
+
+  // 1) Active Dots view: compact single-line detected, 78px sibling band collected (and idempotent), 3 canvas shells collected (and idempotent), hidden panel ignored.
+  const active = buildDots({ withModelCapsule: false, withTurn: true, profileOpen: false });
+  const ad = A.forHost('chatgpt', active.doc);
+  const gridInfo = ad.composerGrid(active.composer);
+  assert.equal(ad.isCompactSingleLineComposer(active.composer, gridInfo, ad.modelSelectorTrigger()), true, 'Dots composer without Model Capsule is recognized as compact single-line');
+  const backdrops = ad.composerBackdropSurfaces(active.composer);
+  assert.equal(backdrops.includes(active.siblingBand), true, 'collects 78px sibling gradient band inside footer');
+  assert.equal(backdrops.includes(active.composer), false, 'never collects Composer Surface');
+  assert.equal(backdrops.includes(active.protectedDialog), false, 'protects [role="dialog"] inside footer');
+  assert.equal(backdrops.includes(active.protectedMenu), false, 'protects [role="menu"] inside footer');
+  assert.equal(backdrops.includes(active.protectedAtt), false, 'protects attachments inside footer');
+  // Idempotency after CSS clears siblingBand paint
+  active.siblingBand.setAttribute('data-op-composer-backdrop', 'true');
+  active.siblingBand.style.backgroundImage = 'none';
+  active.siblingBand.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+  assert.equal(ad.composerBackdropSurfaces(active.composer).includes(active.siblingBand), true, 'keeps cleared sibling gradient band stably marked across rescans');
+
+  const shells = [...ad.canvasShellSurfaces(active.main, active.scroller, active.composer)];
+  assert.deepEqual(shells, [active.shell3, active.shell2, active.shell1], 'collects all 3 nested opaque dark canvas shells inside Primary Surface');
+  for (const s of shells) { s.setAttribute('data-op-canvas-shell', 'true'); s.style.backgroundColor = 'rgba(0, 0, 0, 0)'; }
+  assert.deepEqual([...ad.canvasShellSurfaces(active.main, active.scroller, active.composer)], [active.shell3, active.shell2, active.shell1], 'keeps cleared canvas shells stably marked across rescans');
+  assert.equal(ad.rightSidePanel(active.main, active.scroller, active.composer), null, 'closed profile panel returns null');
+
+  // 2) Standard/Work composer WITH Model Capsule is NOT compact single-line.
+  const withCapsule = buildDots({ withModelCapsule: true, withTurn: true, profileOpen: false });
+  const adCap = A.forHost('chatgpt', withCapsule.doc);
+  assert.equal(adCap.isCompactSingleLineComposer(withCapsule.composer, adCap.composerGrid(withCapsule.composer), adCap.modelSelectorTrigger()), false, 'composer with Model Capsule stays standard two-row');
+
+  // 3) Home State (no turns): 78px sibling gradient band is NOT cleared.
+  const home = buildDots({ withModelCapsule: false, withTurn: false, profileOpen: false });
+  const adHome = A.forHost('chatgpt', home.doc);
+  assert.equal(adHome.composerBackdropSurfaces(home.composer).includes(home.siblingBand), false, 'Home State never clears Dots sibling gradient band');
+
+  // 4) Open profile panel detected (including narrow 820px viewport where 360px panel spans >55% of main) and avoided by computeDockAvoidance.
+  const open = buildDots({ withModelCapsule: false, withTurn: true, profileOpen: true });
+  const adOpen = A.forHost('chatgpt', open.doc);
+  assert.equal(adOpen.rightSidePanel(open.main, open.scroller, open.composer), open.profilePanel, 'detects open main aside[role="complementary"] profile panel');
+  open.main.rect = { left: 260, top: 0, right: 820, bottom: 900, width: 560, height: 900 };
+  open.profilePanel.rect = { left: 460, top: 52, right: 820, bottom: 900, width: 360, height: 848 };
+  assert.equal(adOpen.rightSidePanel(open.main, open.scroller, open.composer), open.profilePanel, 'detects open right profile panel on narrow 820px viewport');
+  for (const scenario of [
+    { name: '1707x900', vw: 1707, panelLeft: 1347, comp: { left: 280, top: 845, right: 1327, bottom: 893, width: 1047, height: 48 } },
+    { name: '1540x900', vw: 1540, panelLeft: 1180, comp: { left: 280, top: 845, right: 1160, bottom: 893, width: 880, height: 48 } },
+    { name: '1280x900', vw: 1280, panelLeft: 920, comp: { left: 280, top: 845, right: 900, bottom: 893, width: 620, height: 48 } },
+    { name: '820x900', vw: 820, panelLeft: 460, comp: { left: 280, top: 845, right: 440, bottom: 893, width: 160, height: 48 } }
+  ]) {
+    const panelRect = { left: scenario.panelLeft, top: 52, right: scenario.vw, bottom: 900, width: 360, height: 848 };
+    const { offsetX, offsetY } = A.computeDockAvoidance({
+      viewport: { width: scenario.vw, height: 900 },
+      dockSize: { width: 165, height: 38 },
+      baseRight: 20,
+      baseBottom: 18,
+      composerRect: scenario.comp,
+      railRect: { left: scenario.vw - 48, top: 300, right: scenario.vw - 12, bottom: 520, width: 36, height: 220 },
+      sidePanelRect: panelRect,
+      cornerObstacles: [{ left: scenario.vw - 48, top: 852, right: scenario.vw - 16, bottom: 884, width: 32, height: 32 }],
+      gap: 10
+    });
+    const dockRight = scenario.vw - 20 - offsetX;
+    const dockLeft = dockRight - 165;
+    const dockBottom = 900 - 18 - offsetY;
+    const dockTop = dockBottom - 38;
+    assert.ok(dockLeft >= 7.5 && dockRight <= panelRect.left - 9.5, `${scenario.name}: dock [${dockLeft}..${dockRight}] clears profile panel (${panelRect.left})`);
+    assert.ok(dockBottom <= scenario.comp.top - 9.5 || dockLeft >= scenario.comp.right + 9.5, `${scenario.name}: dock clears composer`);
+    assert.ok(dockTop >= 7.5 && dockBottom <= 892.5, `${scenario.name}: dock stays inside viewport vertically`);
+  }
+});

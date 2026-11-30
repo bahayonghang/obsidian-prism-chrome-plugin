@@ -587,7 +587,23 @@ export async function onLiveFixture(suite, host, { failure, initial, colorScheme
 export async function injectExtension(page, { styles, stylesByHost, scripts }, { waitFor } = {}) {
   const host = page.url().includes('gemini.google.com') ? 'gemini' : 'chatgpt';
   const hostStyles = stylesByHost?.[host] || styles;
-  for (const content of hostStyles) await page.addStyleTag({ content });
+  // Mirror manifest.json: document_start styles (prism-tokens, common, host-*) load ahead of host
+  // <style> tags (including host @layer components); document_idle styles (temml-local.css) append after.
+  const startCount = hostStyles.length > 1 ? hostStyles.length - 1 : hostStyles.length;
+  const startStyles = hostStyles.slice(0, startCount);
+  const idleStyles = hostStyles.slice(startCount);
+  if (startStyles.length) {
+    await page.evaluate(cssList => {
+      const head = document.head || document.documentElement;
+      const anchor = head.firstChild;
+      for (const content of cssList) {
+        const style = document.createElement('style');
+        style.textContent = content;
+        head.insertBefore(style, anchor);
+      }
+    }, startStyles);
+  }
+  for (const content of idleStyles) await page.addStyleTag({ content });
   for (const content of scripts) await page.addScriptTag({ content });
   await page.waitForFunction(() => window.ObsidianPrismRuntime?.diagnostics().enabled);
   if (waitFor) await page.waitForSelector(waitFor);

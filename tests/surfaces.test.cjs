@@ -262,7 +262,8 @@ function createRuntimeDom(initialConfig = {}, options = {}) {
     thoughtBlocks: () => [],
     isAssistantNode: options.isAssistantNode || (() => false),
     isStreaming: () => streamingNow,
-    scrollContainer: () => (options.useCustomScroller ? scrollerEl : body)
+    scrollContainer: () => (options.useCustomScroller ? scrollerEl : body),
+    ...(options.adapterExtra || {})
   };
   if (options.getComputedStyle) h.context.getComputedStyle = options.getComputedStyle;
 
@@ -1219,11 +1220,11 @@ test('v0.4.0 handover: same-realm double-injection keeps active marks flicker-fr
   await new Promise(resolve => setTimeout(resolve, 15));
 
   const SURFACE_ATTRS = [
-    'data-op-main-surface', 'data-op-thread-column', 'data-op-composer-column', 'data-op-code-surface',
+    'data-op-main-surface', 'data-op-thread-column', 'data-op-composer-column', 'data-op-canvas-shell', 'data-op-side-panel', 'data-op-code-surface',
     'data-op-code-header', 'data-op-code-icon-fill', 'data-op-code-icon-stroke',
     'data-op-composer-dock', 'data-op-thread-footer', 'data-op-composer-overlaid', 'data-op-composer-scrim', 'data-op-thread-scroller', 'data-op-scroller-fade',
     'data-op-composer-empty-sibling', 'data-op-composer-disclaimer', 'data-op-thread-spacer',
-    'data-op-composer-surface', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
+    'data-op-composer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
     'data-op-composer-trailing', 'data-op-composer-toolbar', 'data-op-composer-add', 'data-op-model-capsule',
     'data-op-model-capsule-item', 'data-op-composer-primary-action', 'data-op-composer-attachment',
     'data-op-composer-chip', 'data-op-composer-backdrop', 'data-op-sidebar-surface', 'data-op-sidebar-active', 'data-op-sidebar-active-tile'
@@ -2625,4 +2626,94 @@ test('v0.4.6 #58: MutationObserver watches data-selected-reasoning-effort so Wor
   assert.equal(detailsText().includes('GPT-6.2 Sol High'), true, detailsText());
 
   ctx.runtime.stop();
+});
+
+test('v0.4.6 #59: runtime marks Dots compact single-line composer, canvas shells, and side panel reversibly, skips scroller fade on flex-column overlaid scroller, shrinks reading width & shifts dock around open profile panel, and restores cleanly', async () => {
+  const styles = new Map();
+  let sidePanelEl = null;
+  let canvasShellEls = [];
+  const scroller = {
+    nodeType: 1, tagName: 'DIV', isConnected: true, parentElement: null, children: [], childNodes: [],
+    attrs: new Map(),
+    getAttribute(k) { return this.attrs.get(k) ?? null; },
+    setAttribute(k, v) { this.attrs.set(k, String(v)); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    hasAttribute(k) { return this.attrs.has(k); },
+    contains() { return false; },
+    matches() { return false; },
+    closest() { return null; },
+    getBoundingClientRect() {
+      const w = sidePanelEl ? 920 : 1280;
+      return { left: 260, top: 52, right: 260 + w, bottom: 900, width: w, height: 848 };
+    }
+  };
+  styles.set(scroller, { display: 'flex', flexDirection: 'column', overflowY: 'auto', paddingBottom: '0px', position: 'static' });
+  const ctx = createRuntimeDom({ contentWidth: 'full', composerRestyle: true, palette: 'obsidian', themeMode: 'dark' }, {
+    host: 'chatgpt',
+    useCustomScroller: true,
+    scroller,
+    getComputedStyle: el => styles.get(el) || { display: 'block', position: 'absolute', paddingBottom: '0px' },
+    adapterExtra: {
+      isCompactSingleLineComposer: () => true,
+      canvasShellSurfaces: () => canvasShellEls,
+      rightSidePanel: () => sidePanelEl
+    }
+  });
+  const e = Object.fromEntries(ctx.elements);
+  ctx.h.context.innerWidth = 1540;
+  ctx.h.context.innerHeight = 900;
+  e.primary.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1540, bottom: 900, width: 1280, height: 900 });
+  e.scrim.getBoundingClientRect = () => ({ left: 260, top: 845, right: sidePanelEl ? 1180 : 1540, bottom: 900, width: sidePanelEl ? 920 : 1280, height: 55 });
+  e.composer.getBoundingClientRect = () => ({ left: 280, top: 845, right: sidePanelEl ? 1160 : 1484, bottom: 893, width: sidePanelEl ? 880 : 1204, height: 48 });
+  const shell1 = ctx.makeEl('div');
+  const shell2 = ctx.makeEl('div');
+  const shell3 = ctx.makeEl('div');
+  const panel = ctx.makeEl('aside', { role: 'complementary' });
+  panel.getBoundingClientRect = () => ({ left: 1180, top: 52, right: 1540, bottom: 900, width: 360, height: 848 });
+  e.primary.append(shell1, shell2, shell3, panel);
+  canvasShellEls = [shell3, shell2, shell1];
+  sidePanelEl = panel;
+
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const dockEl = e.body.querySelector('#op-bottom-dock');
+  assert.ok(dockEl, '#op-bottom-dock mounted');
+  dockEl.getBoundingClientRect = () => ({ left: 1355, top: 844, right: 1520, bottom: 882, width: 165, height: 38 });
+  ctx.runtime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 190));
+
+  assert.equal(e.composer.getAttribute('data-op-composer-compact'), 'true', 'marks compact single-line composer');
+  assert.equal(e.gridEl.getAttribute('data-op-composer-compact-grid'), 'true', 'marks compact single-line grid');
+  assert.equal(e.gridEl.getAttribute('data-op-composer-grid'), null, 'skips two-row data-op-composer-grid on compact Dots composer');
+  for (const s of canvasShellEls) assert.equal(s.getAttribute('data-op-canvas-shell'), 'true', 'marks opaque canvas shell');
+  assert.equal(panel.getAttribute('data-op-side-panel'), 'true', 'marks open right side panel');
+  assert.equal(scroller.getAttribute('data-op-thread-scroller'), 'true', 'marks overlaid flex-column scroller for ::after clearance');
+  assert.equal(scroller.getAttribute('data-op-scroller-fade'), null, 'skips bottom fade mask on flex-column overlaid Dots scroller');
+  assert.equal(e.docEl.style.getPropertyValue('--op-reading-width'), '880px', 'shrinks full reading width to 880px when 360px profile panel is open in 1280px main');
+  assert.equal(e.docEl.style.getPropertyValue('--op-reading-shift'), '0px', 'centers cleanly with 0px shift when profile panel covers right rail zone');
+  assert.ok(parseFloat(e.docEl.style.getPropertyValue('--op-dock-offset-x')) >= 350, `shifts Bottom Dock left of 360px profile panel (got ${e.docEl.style.getPropertyValue('--op-dock-offset-x')})`);
+
+  // composerRestyle: false clears compact marks while keeping canvas shells & side panel
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: false, contentWidth: 'full' } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(e.composer.getAttribute('data-op-composer-compact'), null);
+  assert.equal(e.gridEl.getAttribute('data-op-composer-compact-grid'), null);
+  for (const s of canvasShellEls) assert.equal(s.getAttribute('data-op-canvas-shell'), 'true');
+
+  // Native Palette clears canvas shells and side panel color marks while keeping reading width & dock avoidance
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'host', themeMode: 'dark', composerRestyle: true, contentWidth: 'full' } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  for (const s of canvasShellEls) assert.equal(s.getAttribute('data-op-canvas-shell'), null);
+  assert.equal(panel.getAttribute('data-op-side-panel'), null);
+  assert.equal(e.docEl.style.getPropertyValue('--op-reading-width'), '880px');
+
+  // Re-enable obsidian and stop() -> zero residue
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true, contentWidth: 'full' } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  ctx.runtime.stop();
+  assert.equal(e.composer.getAttribute('data-op-composer-compact'), null);
+  assert.equal(e.gridEl.getAttribute('data-op-composer-compact-grid'), null);
+  for (const s of canvasShellEls) assert.equal(s.getAttribute('data-op-canvas-shell'), null);
+  assert.equal(panel.getAttribute('data-op-side-panel'), null);
+  assert.equal(e.docEl.style.getPropertyValue('--op-reading-width'), '');
+  assert.equal(e.docEl.style.getPropertyValue('--op-dock-offset-x'), '');
 });

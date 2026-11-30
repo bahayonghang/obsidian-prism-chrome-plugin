@@ -28,6 +28,7 @@ html[data-op-enabled="true"][data-op-host="chatgpt"] [data-message-author-role="
 /* Literal host bubble backgrounds do not follow --message-surface. Pair their
  * surface and text colors; the legacy fallback accepts only nonempty text
  * leaves, so attachment cards and action containers keep their own surfaces. */
+html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-user-message-bubble="true"],
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-message-author-role="user"] :where(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"]),
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-message-author-role="user"] > div:not(:empty):not(:has(> *)) {
   background: color-mix(in srgb,var(--op-accent) 8%,var(--op-secondary)) !important;
@@ -35,9 +36,21 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-pale
   border-radius: var(--op-radius-lg) !important;
 }
 
-/* Let the owned field show through only known blank canvas wrappers. */
-html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-main-surface="true"] :is(.bg-token-main-surface-primary,.bg-token-bg-primary,[data-testid="conversation-scroll-container"]):not([data-op-composer-surface]):not([data-op-composer-surface] *) {
+/* Let the owned field show through only known blank canvas wrappers and marked opaque canvas shells. */
+html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-main-surface="true"] :is(.bg-token-main-surface-primary,.bg-token-bg-primary,[data-testid="conversation-scroll-container"],[data-op-canvas-shell="true"]):not([data-op-composer-surface]):not([data-op-composer-surface] *) {
   background-color: transparent !important;
+  background-image: none !important;
+}
+/* v0.4.6 #59: Keep expanded right profile side panel legible across all 4 optical palettes without changing layout. */
+html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-main-surface="true"] [data-op-side-panel="true"] {
+  background-color: var(--op-sidebar) !important;
+  color: var(--op-fg) !important;
+  border-color: var(--op-border) !important;
+}
+html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-op-main-surface="true"] [data-op-side-panel="true"] :is(button,[role="button"]) {
+  background-color: var(--op-secondary) !important;
+  color: var(--op-fg) !important;
+  border-color: var(--op-border) !important;
 }
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) :is([data-message-author-role],[data-turn="assistant"],[data-testid="assistant-message"],.agent-turn) a:not([role="button"]) {
   color: var(--op-link) !important;
@@ -69,6 +82,10 @@ html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-home="false"]:not([
   -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--op-scroller-fade-start, 24px)), transparent calc(100% - var(--op-scroller-fade-end, 0px)), transparent 100%) !important;
   mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--op-scroller-fade-start, 24px)), transparent calc(100% - var(--op-scroller-fade-end, 0px)), transparent 100%) !important;
 }
+html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-home="false"]:not([data-op-effective-palette="host"]) [data-op-thread-scroller="true"]:not([data-op-scroller-fade="true"]) {
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
 html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][data-op-home="false"]:not([data-op-effective-palette="host"]) [data-op-composer-dock="true"] .composer-container {
   padding-top: 8px !important;
   padding-bottom: 14px !important;
@@ -89,6 +106,11 @@ html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][da
 }
 html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][data-op-home="false"]:not([data-op-effective-palette="host"]) [data-op-composer-dock="true"]:not(:has(.composer-hint)) {
   padding-bottom: 5px !important;
+  margin-bottom: 0 !important;
+  min-height: 0 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][data-op-home="false"]:not([data-op-effective-palette="host"]) [data-op-composer-dock="true"]:has([data-op-composer-compact="true"]):not(:has(.composer-hint)) {
+  padding-bottom: 7px !important;
   margin-bottom: 0 !important;
   min-height: 0 !important;
 }
@@ -208,6 +230,28 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="
   --thread-content-max-width: var(--op-reading-width, 48rem) !important;
   --thread-body-max-width: var(--op-reading-width, 48rem) !important;
   max-width: 100% !important;
+}
+/* v0.4.6 #59: ChatGPT Dots responsive-max-width shell, message column, and composer outer wrapper bridge. */
+html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) main [class*="--thread-content-responsive-max-width"] {
+  --thread-content-max-width: var(--op-reading-width, 48rem) !important;
+  --thread-content-responsive-max-width: var(--op-reading-width, 48rem) !important;
+  --thread-body-max-width: var(--op-reading-width, 48rem) !important;
+  --user-chat-width: min(100%, calc(var(--op-reading-width, 48rem) * 0.8)) !important;
+}
+html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"]) {
+  --thread-content-max-width: var(--op-reading-width, 48rem) !important;
+  --user-chat-width: min(100%, calc(var(--op-reading-width, 48rem) * 0.8)) !important;
+  max-width: calc(var(--op-reading-width, 48rem) + 40px) !important;
+  margin-left: max(0px, calc((100% - var(--op-reading-width, 48rem) - 40px) / 2 + var(--op-reading-shift, 0px))) !important;
+  margin-right: auto !important;
+}
+html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) main [class*="--thread-content-responsive-max-width"] :has(> form[data-chatgpt-composer]):not([data-thread-composer-backdrop="true"]):not([data-thread-composer-backdrop="true"] *):not(#thread-bottom):not(#thread-bottom *) {
+  --thread-content-max-width: var(--op-reading-width, 48rem) !important;
+  --thread-content-responsive-max-width: var(--op-reading-width, 48rem) !important;
+  --thread-body-max-width: var(--op-reading-width, 48rem) !important;
+  max-width: calc(var(--op-reading-width, 48rem) + 40px) !important;
+  margin-left: max(0px, calc((100% - var(--op-reading-width, 48rem) - 40px) / 2 + var(--op-reading-shift, 0px))) !important;
+  margin-right: auto !important;
 }
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :is([data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"]),[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])) {
   --user-chat-width: min(100%, calc(var(--op-reading-width, 48rem) * 0.8)) !important;

@@ -277,6 +277,27 @@ test('hosts.css clears backdrop layers, shadows, sharp-edge vars, backdrop-filte
     )
   );
   assert.ok(clearanceRule, 'must keep overlaid scroller ::after clearance rule gated on enabled + active conversation + non-host palette');
+  assert.match(clearanceRule.body, /flex-shrink:\s*0\s*!important/, 'overlaid scroller ::after must prevent flex-column shrinking to 0px');
   assert.match(clearanceRule.body, /height:\s*var\(--op-dock-clearance,\s*0px\)\s*!important/);
   assert.match(clearanceRule.body, /pointer-events:\s*none\s*!important/);
+});
+
+test('v0.4.6 #59: styles/common.css declares an early named @layer for Composer Surface resting and :focus-within 1px borders', () => {
+  const commonCss = CSS_FILES[0].replace(/\/\*[\s\S]*?\*\//g, '').trim();
+  const layerMatch = commonCss.match(/^@layer\s+([a-z0-9_-]+)\s*\{([\s\S]*?)\n\}/i);
+  assert.ok(layerMatch, 'styles/common.css must begin with an early top-level named @layer block before any other rules');
+  const layerBody = layerMatch[2];
+  assert.match(
+    layerBody,
+    /html\[data-op-enabled="true"\]\[data-op-composer="true"\]:not\(\[data-op-effective-palette="host"\]\)\s+\[data-op-composer-surface="true"\]/,
+    'early @layer must gate resting border rule on enabled + composer + non-host palette'
+  );
+  assert.match(layerBody, /border-width:\s*1px\s*!important/);
+  assert.match(layerBody, /border-style:\s*solid\s*!important/);
+  assert.match(layerBody, /border-color:\s*var\(--op-composer-border\)\s*!important/);
+  assert.match(
+    layerBody,
+    /\[data-op-composer-surface="true"\]:focus-within\s*\{[\s\S]*border-color:\s*color-mix\(in srgb,\s*var\(--op-accent\)\s*38%,\s*var\(--op-composer-border\)\)\s*!important/,
+    'early @layer must include :focus-within accent border-color !important'
+  );
 });

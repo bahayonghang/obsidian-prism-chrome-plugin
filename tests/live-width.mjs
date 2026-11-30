@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { onLiveFixture, injectExtension, patchConfig, settle, applyChatGPTThreadFooter, LIVE_SELECTORS, NATIVE_BASELINES } from './live-fixtures.mjs';
+import { onLiveFixture, injectExtension, patchConfig, settle, applyChatGPTThreadFooter, applyChatGPTDotsView, toggleChatGPTDotsProfilePanel, LIVE_SELECTORS, NATIVE_BASELINES } from './live-fixtures.mjs';
 import { MAIN_SELECTORS, paragraphWidth, setMainWidth } from './measure.mjs';
 
 const MIN_STEP = 120; // spec: adjacent presets differ by at least 120px
@@ -397,4 +397,126 @@ export async function checkLiveWidthPresets(options) {
   await checkHost(options, 'chatgpt', { nestComposerWrapper: true });
   await checkHost(options, 'gemini', { nestedNativeCap: true });
   await checkHost(options, 'chatgpt', { nestedNativeCap: true });
+  await checkChatGPTDotsWidth(options);
+}
+
+/**
+ * v0.4.6 #59: ChatGPT Dots Content Width Presets with right profile side panel closed AND open.
+ * Verifies standard < wide <= full alignment between Dots message column & Composer Surface,
+ * zero overlap/clipping against the expanded 360px right profile panel, Native Palette widening,
+ * and zero-residue disable/stop restoration.
+ */
+async function checkChatGPTDotsWidth(suite) {
+  const { engine } = suite;
+  const s = LIVE_SELECTORS.chatgpt;
+
+  const measureDots = async page => {
+    const paragraph = await paragraphWidth(page, s.paragraph);
+    const boxes = await page.evaluate(sels => {
+      const box = el => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      const panelEl = document.querySelector(sels.dotsProfilePanel);
+      const panelVisible = Boolean(panelEl && !panelEl.hidden && getComputedStyle(panelEl).display !== 'none');
+      return {
+        main: box(document.querySelector(sels.main)),
+        threadCol: box(document.querySelector(sels.dotsThreadColumn)),
+        composerWrap: box(document.querySelector(sels.dotsComposerWrapper)),
+        composer: box(document.querySelector(sels.composer)),
+        rail: box(document.querySelector('#op-rail-root')),
+        panel: panelVisible ? box(panelEl) : null,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth
+      };
+    }, s);
+    return { paragraph, ...boxes };
+  };
+
+  await onLiveFixture(suite, 'chatgpt', { failure: 'chatgpt-dots-width-failure', mainWidth: 1280, initial: { contentWidth: 'standard' } }, async ({ page, errors }) => {
+    await applyChatGPTDotsView(page, { enabled: true, profileOpen: false });
+    const nativeClosed = await measureDots(page);
+    await injectExtension(page, suite, { waitFor: '.op-width-toggle' });
+    await settle(page);
+
+    // 1) Right profile side panel CLOSED at main 1280 and viewport 1707: standard < wide < full, aligned & rail-clear
+    for (const [labelKey, applySize] of [
+      ['main1280', () => setMainWidth(page, MAIN_SELECTORS.chatgpt, 1280)],
+      ['vp1707', () => page.setViewportSize({ width: 1707, height: 900 })]
+    ]) {
+      await applySize();
+      await setPreset(page, 'standard');
+      const std = await measureDots(page);
+      await setPreset(page, 'wide');
+      const wide = await measureDots(page);
+      await setPreset(page, 'full');
+      const full = await measureDots(page);
+      const label = `${engine} chatgpt Dots width closed @${labelKey}`;
+      assert.ok(std.paragraph.box < wide.paragraph.box && wide.paragraph.box < full.paragraph.box, `${label}: paragraph strictly widens (${std.paragraph.box} < ${wide.paragraph.box} < ${full.paragraph.box})`);
+      assert.ok(std.composer.width < wide.composer.width && wide.composer.width < full.composer.width, `${label}: composer strictly widens (${std.composer.width} < ${wide.composer.width} < ${full.composer.width})`);
+      for (const [pName, m] of [['standard', std], ['wide', wide], ['full', full]]) {
+        assert.ok(Math.abs(m.composer.width - m.paragraph.box) <= 2, `${label} ${pName}: composer width (${m.composer.width}) matches paragraph (${m.paragraph.box})`);
+        assert.ok(Math.abs(m.composer.left - m.paragraph.left) <= 2, `${label} ${pName}: composer left (${m.composer.left}) aligns with paragraph (${m.paragraph.left})`);
+        assert.equal(m.overflowX, false, `${label} ${pName}: zero horizontal overflow`);
+      }
+      assert.ok(full.paragraph.right <= full.rail.left + 0.5 && full.composer.right <= full.rail.left + 0.5, `${label}: full clears Conversation Rail`);
+    }
+
+    // 2) Right profile side panel OPEN at main 1280, viewport 1707, and narrow viewport 1280: aligned & zero panel overlap
+    await toggleChatGPTDotsProfilePanel(page, true);
+    for (const [labelKey, applySize, strictWideStep] of [
+      ['main1280', () => setMainWidth(page, MAIN_SELECTORS.chatgpt, 1280), true],
+      ['vp1707', () => page.setViewportSize({ width: 1707, height: 900 }), true],
+      ['vp1280', () => page.setViewportSize({ width: 1280, height: 900 }), false]
+    ]) {
+      await applySize();
+      await setPreset(page, 'standard');
+      const std = await measureDots(page);
+      await setPreset(page, 'wide');
+      const wide = await measureDots(page);
+      await setPreset(page, 'full');
+      const full = await measureDots(page);
+      const label = `${engine} chatgpt Dots width profile-open @${labelKey}`;
+      if (strictWideStep) {
+        assert.ok(std.paragraph.box < wide.paragraph.box && wide.paragraph.box < full.paragraph.box, `${label}: paragraph widens standard (${std.paragraph.box}) < wide (${wide.paragraph.box}) < full (${full.paragraph.box})`);
+        assert.ok(std.composer.width < wide.composer.width && wide.composer.width < full.composer.width, `${label}: composer widens standard (${std.composer.width}) < wide (${wide.composer.width}) < full (${full.composer.width})`);
+      } else {
+        assert.ok(std.paragraph.box <= wide.paragraph.box + 0.5 && wide.paragraph.box <= full.paragraph.box + 0.5, `${label}: monotonic widths in tight 660px pane`);
+      }
+      for (const [pName, m] of [['standard', std], ['wide', wide], ['full', full]]) {
+        assert.ok(m.panel, `${label} ${pName}: right profile panel is visible`);
+        assert.ok(Math.abs(m.composer.width - m.paragraph.box) <= 2, `${label} ${pName}: composer width (${m.composer.width}) matches paragraph (${m.paragraph.box})`);
+        assert.ok(Math.abs(m.composer.left - m.paragraph.left) <= 2, `${label} ${pName}: composer left (${m.composer.left}) aligns with paragraph (${m.paragraph.left})`);
+        assert.ok(m.paragraph.right <= m.panel.left + 0.5, `${label} ${pName}: paragraph (${m.paragraph.right}) clears profile panel (${m.panel.left})`);
+        assert.ok(m.composer.right <= m.panel.left + 0.5, `${label} ${pName}: composer (${m.composer.right}) clears profile panel (${m.panel.left})`);
+        assert.ok(m.paragraph.left >= m.main.left - 0.5 && m.composer.left >= m.main.left - 0.5, `${label} ${pName}: column stays inside main`);
+        assert.equal(m.overflowX, false, `${label} ${pName}: zero horizontal overflow`);
+      }
+    }
+
+    // 3) Closing profile panel restores full closed width dynamically; Native Palette keeps widening & avoidance; disable/stop restore native 48rem
+    await setMainWidth(page, MAIN_SELECTORS.chatgpt, 1280);
+    await setPreset(page, 'full');
+    const openFull = await measureDots(page);
+    await toggleChatGPTDotsProfilePanel(page, false);
+    const reclosedFull = await measureDots(page);
+    assert.ok(reclosedFull.composer.width >= openFull.composer.width + 250, `${engine} chatgpt Dots: closing profile panel expands full width (${openFull.composer.width} -> ${reclosedFull.composer.width})`);
+
+    await toggleChatGPTDotsProfilePanel(page, true);
+    await patchConfig(page, { palette: 'host', contentWidth: 'full' }, () => document.documentElement.getAttribute('data-op-effective-palette') === 'host');
+    const hostOpenFull = await measureDots(page);
+    assert.ok(hostOpenFull.composer.width > 768 && hostOpenFull.composer.right <= hostOpenFull.panel.left + 0.5, `${engine} chatgpt Dots Native Palette: preserves widening & profile panel clearance`);
+
+    await toggleChatGPTDotsProfilePanel(page, false);
+    await patchConfig(page, { palette: 'obsidian', enabled: false }, () => !document.documentElement.hasAttribute('data-op-enabled'));
+    const disabled = await measureDots(page);
+    assert.ok(Math.abs(disabled.composer.width - nativeClosed.composer.width) <= 1, `${engine} chatgpt Dots disable: restores native 48rem width`);
+    await patchConfig(page, { enabled: true, contentWidth: 'full' }, () => document.documentElement.getAttribute('data-op-enabled') === 'true');
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await settle(page);
+    const stopped = await measureDots(page);
+    assert.ok(Math.abs(stopped.composer.width - nativeClosed.composer.width) <= 1, `${engine} chatgpt Dots stop(): restores native 48rem width`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Dots Content Width Presets: standard<wide<=full aligned with profile panel closed & open, Native Palette & clean restore`);
+  });
 }
