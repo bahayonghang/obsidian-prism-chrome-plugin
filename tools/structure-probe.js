@@ -68,7 +68,9 @@
           editor: 'form[data-chatgpt-composer] [contenteditable="true"]'
         },
         markers: { scrollFooter: '[data-thread-scroll-footer]', composerBackdrop: '[data-thread-composer-backdrop]' }
-      }
+      },
+      modelCapsule: { modelCapsule: true },
+      dotsView: { dotsView: true }
     },
     gemini: {
       sidebar: 'bard-sidenav, side-navigation-v2, mat-sidenav',
@@ -101,15 +103,17 @@
   const STYLE_KEYS = [
     'display', 'position', 'overflowY', 'boxSizing', 'width', 'minWidth', 'maxWidth', 'height', 'minHeight',
     'marginTop', 'marginBottom', 'marginLeft', 'marginRight',
-    'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'top', 'bottom', 'zIndex', 'opacity',
-    'color', 'backgroundColor', 'backgroundImage', 'boxShadow', 'borderRadius', 'maskImage', 'webkitMaskImage', 'backdropFilter',
+    'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'top', 'bottom', 'zIndex', 'opacity', 'filter', 'transform',
+    'color', 'backgroundColor', 'backgroundImage', 'boxShadow',
+    'borderTopWidth', 'borderTopStyle', 'borderTopColor', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
+    'borderRadius', 'maskImage', 'webkitMaskImage', 'backdropFilter',
     'fill', 'stroke',
     'viewTransitionName',
     'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing',
-    'gridTemplateColumns', 'gridTemplateRows', 'gridTemplateAreas', 'gridArea', 'flexDirection', 'alignItems', 'justifyContent'
+    'gridTemplateColumns', 'gridTemplateRows', 'gridTemplateAreas', 'gridArea', 'flexDirection', 'flexShrink', 'alignItems', 'justifyContent'
   ];
   const PSEUDO_STYLE_KEYS = [
-    'display', 'position', 'height', 'top', 'bottom', 'left', 'right', 'zIndex', 'opacity',
+    'display', 'position', 'height', 'top', 'bottom', 'left', 'right', 'zIndex', 'opacity', 'flexShrink',
     'backgroundColor', 'backgroundImage', 'boxShadow', 'maskImage', 'webkitMaskImage', 'backdropFilter'
   ];
   // v0.4.3 #41: anchor positioning of the painted footer and its pseudo-elements (keyword/length values only).
@@ -141,7 +145,7 @@
     '--icon-primary',
     '--icon-inverted'
   ];
-  const SUBTREE_STYLE_KEYS = ['display', 'color', 'backgroundColor', 'fill', 'stroke', 'opacity', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing'];
+  const SUBTREE_STYLE_KEYS = ['display', 'color', 'backgroundColor', 'fill', 'stroke', 'opacity', 'filter', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing'];
   const VALUE_REDACTED_STYLES = new Set(['viewTransitionName']);
   const CSS_UNIT_NUMBER = /^\d+(?:px|em|rem|vh|vw|vmin|vmax|ch|ex|pt|pc|in|cm|mm|deg|rad|turn|ms|s|fr)$/i;
   const BOTTOM_SELECTORS = {
@@ -153,6 +157,9 @@
   const ID_LIKE = /^(?:.*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}.*|.*[0-9a-f]{12,}.*|.*\d{5,}.*)$/i;
   // Data values additionally treat long mixed letter/digit tokens (e.g. "r_5f2c9a81") as identifiers.
   const MIXED_ID = /^(?=.*\d)(?=.*[a-z])[a-z0-9_]{8,}$/i;
+  // Hashed bundler / CSS-module class tokens (8+ mixed alphanumeric segment or __ + 6+ mixed alphanumeric hash).
+  const HASHED_CLASS = /(?:(?:^|[_-])(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{8,}|__(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{6,})$/;
+  const NON_ZERO_BLUR = /blur\(\s*(?!0(?:px|em|rem|%)?\s*\))/i;
   const SHORT_TOKEN = /^[A-Za-z0-9_.-]{0,32}$/;
   function redactToken(token) {
     if (!token) return token;
@@ -172,7 +179,7 @@
         .replace(/(['"])[^'"]+\1/g, (_, quote) => `${quote}[text]${quote}`)
         .replace(/[A-Za-z0-9_-]*\d{5,}[A-Za-z0-9_-]*/g, '[id]');
     }
-    return ID_LIKE.test(token) ? '[id]' : token;
+    return ID_LIKE.test(token) || HASHED_CLASS.test(token) ? '[id]' : token;
   }
   function redactStyle(value) {
     return String(value)
@@ -196,7 +203,7 @@
     }
     return out;
   }
-  const round = number => Math.round(number * 10) / 10;
+  const round = number => (Math.round(number * 10) / 10) || 0;
   function rect(element) {
     const box = element.getBoundingClientRect();
     const bottom = box.bottom ?? (box.y + box.height);
@@ -480,12 +487,390 @@
       }))
     };
   }
+  function isSlotVisible(computed) {
+    if (!computed || computed.display === 'none' || computed.visibility === 'hidden' || computed.visibility === 'collapse') return false;
+    const opacity = parseFloat(computed.opacity);
+    return Number.isNaN(opacity) ? true : opacity > 0;
+  }
+  // v0.4.6 #57: Work Mode Model Capsule read-only sampler (zero text, zero PII, zero raw class names).
+  function collectModelCapsule() {
+    const MODEL_SELECTOR = 'form[data-chatgpt-composer] button[data-selected-reasoning-effort], button[data-selected-reasoning-effort], [data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"]';
+    const seen = new Set();
+    const buttons = [];
+    for (const btn of document.querySelectorAll(MODEL_SELECTOR)) {
+      if (seen.has(btn)) continue;
+      seen.add(btn);
+      buttons.push(btn);
+    }
+    const samples = buttons.slice(0, 4).map(btn => {
+      const btnCs = getComputedStyle(btn);
+      const labelNode = btn.querySelector('[data-model-selector-label]');
+      const effortSlots = [...btn.querySelectorAll('[data-reasoning-effort]')];
+      let viewportNode = null;
+      if (effortSlots.length) {
+        let cur = effortSlots[0].parentElement;
+        while (cur && cur !== btn && !effortSlots.every(slot => cur.contains(slot))) cur = cur.parentElement;
+        if (cur && cur !== btn) viewportNode = cur;
+      }
+      const directChildWrapsBoth = Boolean(
+        labelNode && viewportNode && [...btn.children].some(ch => ch.contains(labelNode) && ch.contains(viewportNode))
+      );
+      let visibleSlotCount = 0;
+      let blurredVisibleSlotCount = 0;
+      let ariaHiddenSlotCount = 0;
+      const slots = effortSlots.slice(0, 16).map(slot => {
+        const cs = getComputedStyle(slot);
+        const visible = isSlotVisible(cs);
+        const ariaHidden = slot.getAttribute('aria-hidden') === 'true';
+        const filter = redactStyle(cs.filter || 'none');
+        if (visible) {
+          visibleSlotCount++;
+          if (NON_ZERO_BLUR.test(filter)) blurredVisibleSlotCount++;
+        }
+        if (ariaHidden) ariaHiddenSlotCount++;
+        return {
+          effort: redactToken(slot.getAttribute('data-reasoning-effort') || ''),
+          ariaHidden,
+          visible,
+          opacity: redactStyle(cs.opacity ?? ''),
+          filter,
+          color: redactStyle(cs.color || ''),
+          fontWeight: redactStyle(cs.fontWeight || ''),
+          rect: rect(slot)
+        };
+      });
+      const selectedAttr = btn.getAttribute('data-selected-reasoning-effort');
+      return {
+        tag: btn.localName,
+        role: btn.getAttribute('role') || null,
+        hasAriaLabel: btn.hasAttribute('aria-label'),
+        data: data(btn),
+        selectedEffort: selectedAttr !== null ? redactValue(selectedAttr) : null,
+        rect: rect(btn),
+        style: readRedactedStyles(btnCs, ['display', 'color', 'fontWeight', 'fontSize', 'fontFamily', 'opacity']),
+        effortSlotCount: effortSlots.length,
+        visibleSlotCount,
+        blurredVisibleSlotCount,
+        ariaHiddenSlotCount,
+        hasSeparateModelLabel: Boolean(labelNode),
+        hasEffortViewport: Boolean(viewportNode),
+        labelAndViewportSeparated: Boolean(labelNode && viewportNode && !labelNode.contains(viewportNode) && !viewportNode.contains(labelNode)),
+        directChildWrapsBoth,
+        isDualSegment: Boolean(labelNode && effortSlots.length > 0),
+        modelLabel: labelNode ? {
+          tag: labelNode.localName,
+          data: data(labelNode),
+          rect: rect(labelNode),
+          style: readRedactedStyles(getComputedStyle(labelNode), ['display', 'color', 'fontWeight', 'fontSize', 'opacity', 'filter'])
+        } : null,
+        effortViewport: viewportNode ? {
+          tag: viewportNode.localName,
+          data: data(viewportNode),
+          rect: rect(viewportNode),
+          style: readRedactedStyles(getComputedStyle(viewportNode), ['display', 'position', 'overflow', 'color', 'fontWeight', 'opacity'])
+        } : null,
+        slots
+      };
+    });
+    return { count: buttons.length, samples };
+  }
+  function findComposerFooterContainer(form) {
+    if (!form) return null;
+    const composer = form.querySelector('[data-composer-layout]') || form;
+    const cRect = composer.getBoundingClientRect();
+    let best = null;
+    for (let node = form.parentElement; node && !node.matches('main, [role="main"], body, html'); node = node.parentElement) {
+      if (node.querySelector('[data-turn-key], [data-content-search-unit-key], [data-message-author-role]')) break;
+      const cs = getComputedStyle(node);
+      if (cs.display === 'contents') continue;
+      const r = node.getBoundingClientRect();
+      if (r.height > 0 && r.height <= Math.max(cRect.height + 220, innerHeight * 0.48)) {
+        if (/^(absolute|fixed|sticky)$/.test(cs.position) || node.matches('#thread-bottom-container, [data-thread-scroll-footer], [data-thread-composer-backdrop]')) {
+          best = node;
+        } else if (!best && node.parentElement && node.parentElement.querySelector('[data-turn-key], [data-content-search-unit-key], [data-message-author-role]')) {
+          best = node;
+        }
+      }
+    }
+    return best;
+  }
+  // Inspects @layer border rules matching `composer` without ever emitting raw selectorText (zero hashed class leaks).
+  function inspectBorderCascade(composer) {
+    const declaredLayers = [];
+    const seenLayers = new Set();
+    const matchedBorderRules = [];
+    const recordLayer = rawName => {
+      const clean = String(rawName || '').trim();
+      if (!clean) return null;
+      const safe = clean.split('.').map(redactToken).join('.');
+      if (!seenLayers.has(safe)) {
+        seenLayers.add(safe);
+        declaredLayers.push(safe);
+      }
+      return safe;
+    };
+    const BORDER_PROPS = [
+      'border', 'border-width', 'border-style',
+      'border-top', 'border-top-width', 'border-top-style',
+      'border-right-width', 'border-bottom-width', 'border-left-width'
+    ];
+    const walkRules = (rules, layerStack) => {
+      if (!rules) return;
+      for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        if (!rule) continue;
+        if (rule.nameList && typeof rule.nameList.length === 'number' && !rule.cssRules) {
+          for (let k = 0; k < rule.nameList.length; k++) {
+            const name = rule.nameList[k];
+            recordLayer(layerStack.length ? `${layerStack.join('.')}.${name}` : name);
+          }
+          continue;
+        }
+        if (typeof rule.name === 'string' && rule.cssRules) {
+          const full = rule.name ? (layerStack.length ? `${layerStack.join('.')}.${rule.name}` : rule.name) : '(anonymous)';
+          const safe = recordLayer(full) || '(anonymous)';
+          walkRules(rule.cssRules, [...layerStack, safe]);
+          continue;
+        }
+        if (rule.cssRules && !rule.selectorText) {
+          if (rule.media && rule.media.mediaText && typeof matchMedia === 'function') {
+            try { if (!matchMedia(rule.media.mediaText).matches) continue; } catch {}
+          }
+          walkRules(rule.cssRules, layerStack);
+          continue;
+        }
+        if (rule.selectorText && rule.style && composer) {
+          let matches = false;
+          try { matches = composer.matches(rule.selectorText); } catch { matches = false; }
+          if (!matches) continue;
+          let hasBorderDecl = false;
+          let important = false;
+          let borderWidth = null;
+          let borderStyle = null;
+          for (const prop of BORDER_PROPS) {
+            const propVal = typeof rule.style.getPropertyValue === 'function' ? rule.style.getPropertyValue(prop).trim() : '';
+            if (!propVal) continue;
+            hasBorderDecl = true;
+            if (typeof rule.style.getPropertyPriority === 'function' && rule.style.getPropertyPriority(prop) === 'important') {
+              important = true;
+            }
+            if (prop === 'border-width' || prop === 'border-top-width') borderWidth = redactStyle(propVal);
+            if (prop === 'border-style' || prop === 'border-top-style') borderStyle = redactStyle(propVal);
+            if (prop === 'border' || prop === 'border-top') {
+              if (!borderWidth && /\b0(?:px)?\b/.test(propVal)) borderWidth = '0px';
+              if (!borderStyle && /\b(?:none|hidden)\b/.test(propVal)) borderStyle = 'none';
+            }
+          }
+          if (hasBorderDecl) {
+            const setsZeroBorder = borderWidth === '0px' || borderWidth === '0' || borderStyle === 'none' || borderStyle === 'hidden';
+            matchedBorderRules.push({
+              layer: layerStack.length ? layerStack[layerStack.length - 1] : null,
+              important,
+              setsZeroBorder,
+              borderWidth,
+              borderStyle
+            });
+          }
+        }
+      }
+    };
+    const sheets = document.styleSheets || [];
+    for (let i = 0; i < sheets.length; i++) {
+      let rules = null;
+      try { rules = sheets[i].cssRules; } catch { rules = null; }
+      if (rules) walkRules(rules, []);
+    }
+    const layeredZero = matchedBorderRules.find(item => item.layer && item.important && item.setsZeroBorder);
+    return {
+      declaredLayers,
+      matchedBorderRules: matchedBorderRules.slice(0, 12),
+      zeroBorderLayer: layeredZero ? layeredZero.layer : null
+    };
+  }
+  function collectFooterSiblingBackdrops(form) {
+    const footer = findComposerFooterContainer(form);
+    if (!footer) return { count: 0, samples: [] };
+    const fRect = footer.getBoundingClientRect();
+    const samples = [];
+    for (const child of footer.children) {
+      if (child.contains(form) || form.contains(child)) continue;
+      if (child.matches('dialog, [role="dialog"], [role="menu"], [data-op-owned]')) continue;
+      if (child.matches(INTERACTIVE_SELECTOR) || child.querySelector(INTERACTIVE_SELECTOR)) continue;
+      const cs = getComputedStyle(child);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+      const r = child.getBoundingClientRect();
+      if (!(r.width >= fRect.width * 0.8 && r.height > 0)) continue;
+      const paintsSelf = Boolean((cs.backgroundImage && cs.backgroundImage !== 'none') || (cs.backgroundColor && !TRANSPARENT.test(cs.backgroundColor)));
+      if (!paintsSelf && !paintsPseudo(child, '::before') && !paintsPseudo(child, '::after')) continue;
+      samples.push({
+        tag: child.localName,
+        role: child.getAttribute('role') || null,
+        ariaHidden: child.getAttribute('aria-hidden') === 'true',
+        rect: rect(child),
+        style: readRedactedStyles(cs, ['position', 'zIndex', 'pointerEvents', 'height', 'backgroundColor', 'backgroundImage', 'opacity'])
+      });
+    }
+    return { count: samples.length, samples: samples.slice(0, 6) };
+  }
+  function collectOpaqueCanvasShells(scroller) {
+    if (!scroller) return { count: 0, samples: [] };
+    const sRect = scroller.getBoundingClientRect();
+    const samples = [];
+    for (let node = scroller.parentElement; node && !node.matches('main, [role="main"], body, html'); node = node.parentElement) {
+      const cs = getComputedStyle(node);
+      if (cs.display === 'contents' || cs.display === 'none') continue;
+      const bg = cs.backgroundColor || '';
+      if (!bg || TRANSPARENT.test(bg)) continue;
+      const r = node.getBoundingClientRect();
+      if (r.width >= sRect.width * 0.8 && r.height >= sRect.height * 0.8) {
+        const respWidth = cs.getPropertyValue('--thread-content-responsive-max-width').trim();
+        const maxWidthVar = cs.getPropertyValue('--thread-content-max-width').trim();
+        samples.push({
+          tag: node.localName,
+          role: node.getAttribute('role') || null,
+          rect: rect(node),
+          style: readRedactedStyles(cs, ['display', 'position', 'flexDirection', 'backgroundColor', 'opacity']),
+          widthVars: {
+            '--thread-content-responsive-max-width': respWidth ? redactStyle(respWidth) : null,
+            '--thread-content-max-width': maxWidthVar ? redactStyle(maxWidthVar) : null
+          }
+        });
+      }
+    }
+    return { count: samples.length, samples: samples.slice(0, 8) };
+  }
+  function collectProfileSidePanel(main, scroller, composer) {
+    const mainRect = main ? main.getBoundingClientRect() : null;
+    const composerRect = composer ? composer.getBoundingClientRect() : null;
+    const scrollerRect = scroller ? scroller.getBoundingClientRect() : null;
+    let panel = null;
+    if (main && mainRect && mainRect.width > 0) {
+      for (const candidate of main.querySelectorAll('aside, [role="complementary"]')) {
+        if (candidate.closest('[data-op-owned], dialog, [role="dialog"], [role="menu"]')) continue;
+        if (composer && candidate.contains(composer)) continue;
+        if (scroller && candidate.contains(scroller)) continue;
+        const cs = getComputedStyle(candidate);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+        const r = candidate.getBoundingClientRect();
+        const left = r.left ?? r.x;
+        const mainLeft = mainRect.left ?? mainRect.x;
+        if (r.width >= 120 && r.height >= mainRect.height * 0.5 && left >= mainLeft + mainRect.width * 0.45) {
+          panel = candidate;
+          break;
+        }
+      }
+    }
+    const panelRect = panel ? panel.getBoundingClientRect() : null;
+    const panelCs = panel ? getComputedStyle(panel) : null;
+    const mainRight = mainRect ? (mainRect.right ?? (mainRect.x + mainRect.width)) : null;
+    const panelLeft = panelRect ? (panelRect.left ?? panelRect.x) : null;
+    const composerRight = composerRect ? (composerRect.right ?? (composerRect.x + composerRect.width)) : null;
+    return {
+      open: Boolean(panel),
+      panel: panel ? {
+        tag: panel.localName,
+        role: panel.getAttribute('role') || null,
+        hasAriaLabel: panel.hasAttribute('aria-label'),
+        rect: rect(panel),
+        style: readRedactedStyles(panelCs, ['display', 'position', 'width', 'transform', 'backgroundColor'])
+      } : null,
+      mainWidth: mainRect ? round(mainRect.width) : null,
+      conversationWidth: scrollerRect ? round(scrollerRect.width) : null,
+      rightInsetPx: panelRect && mainRight !== null ? round(Math.max(0, mainRight - panelLeft)) : 0,
+      composerCenterShiftPx: mainRect && composerRect ? round((composerRect.x + composerRect.width / 2) - (mainRect.x + mainRect.width / 2)) : null,
+      composerClearsPanel: panelRect && composerRect ? composerRight <= panelLeft + 0.5 : true
+    };
+  }
+  // v0.4.6 #57: Dots view read-only structural/cascade sampler (zero text, zero PII, zero hashed class names).
+  function collectDotsView() {
+    const main = document.querySelector('main, [role="main"]');
+    const form = document.querySelector('form[data-chatgpt-composer]');
+    const composer = form?.querySelector('[data-composer-layout]') || document.querySelector('[data-composer-layout]') || form;
+    const scroller = findMessageScrollerNode();
+    let composerBorder = { found: false };
+    if (composer) {
+      const cs = getComputedStyle(composer);
+      const widths = {
+        top: redactStyle(cs.borderTopWidth || '0px'),
+        right: redactStyle(cs.borderRightWidth || '0px'),
+        bottom: redactStyle(cs.borderBottomWidth || '0px'),
+        left: redactStyle(cs.borderLeftWidth || '0px')
+      };
+      const stylesMap = {
+        top: redactStyle(cs.borderTopStyle || 'none'),
+        right: redactStyle(cs.borderRightStyle || 'none'),
+        bottom: redactStyle(cs.borderBottomStyle || 'none'),
+        left: redactStyle(cs.borderLeftStyle || 'none')
+      };
+      const colors = {
+        top: redactStyle(cs.borderTopColor || ''),
+        right: redactStyle(cs.borderRightColor || ''),
+        bottom: redactStyle(cs.borderBottomColor || ''),
+        left: redactStyle(cs.borderLeftColor || '')
+      };
+      const hasVisibleBorder = ['top', 'right', 'bottom', 'left'].some(
+        side => (parseFloat(widths[side]) || 0) > 0 && stylesMap[side] !== 'none' && stylesMap[side] !== 'hidden'
+      );
+      const cascade = inspectBorderCascade(composer);
+      const gridNode = [...composer.querySelectorAll('*')].find(node => /grid/.test(getComputedStyle(node).display || ''));
+      const hasModelCapsule = Boolean(form?.querySelector(
+        'button[data-selected-reasoning-effort], [data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"]'
+      ));
+      composerBorder = {
+        found: true,
+        widths,
+        styles: stylesMap,
+        colors,
+        hasVisibleBorder,
+        cascade: { ...cascade, layeredZeroBorderActive: Boolean(cascade.zeroBorderLayer && !hasVisibleBorder) },
+        hasModelCapsule,
+        gridColumns: gridNode ? redactStyle(getComputedStyle(gridNode).gridTemplateColumns || '') : null,
+        cardHeight: round(composer.getBoundingClientRect().height),
+        bottomGap: elementBottomOffset(composer)
+      };
+    }
+    let scrollerLayout = { found: false };
+    if (scroller) {
+      const scs = getComputedStyle(scroller);
+      const isFlexColumn = /flex/.test(scs.display || '') && /^column/.test(scs.flexDirection || '');
+      const maskImage = redactStyle(scs.maskImage || 'none');
+      const webkitMaskImage = redactStyle(scs.webkitMaskImage || 'none');
+      const hasFadeMask = Boolean((maskImage && maskImage !== 'none') || (webkitMaskImage && webkitMaskImage !== 'none'));
+      const after = pseudoStyles(scroller, '::after', ['flexShrink', 'minHeight']);
+      const afterHeight = parseFloat(after.height);
+      scrollerLayout = {
+        found: true,
+        display: redactStyle(scs.display || ''),
+        flexDirection: redactStyle(scs.flexDirection || ''),
+        isFlexColumn,
+        overflowY: redactStyle(scs.overflowY || ''),
+        paddingBottom: redactStyle(scs.paddingBottom || ''),
+        maskImage,
+        webkitMaskImage,
+        hasFadeMask,
+        scrollHeight: round(scroller.scrollHeight || 0),
+        clientHeight: round(scroller.clientHeight || 0),
+        overflows: Boolean((scroller.scrollHeight || 0) > (scroller.clientHeight || 0) + 1),
+        after,
+        afterCollapsedInFlexColumn: Boolean(isFlexColumn && after.hasContent && (Number.isNaN(afterHeight) ? false : afterHeight <= 0.5))
+      };
+    }
+    return {
+      composerBorder,
+      footerSiblingBackdrop: collectFooterSiblingBackdrops(form),
+      opaqueCanvasShells: collectOpaqueCanvasShells(scroller),
+      scrollerLayout,
+      profileSidePanel: collectProfileSidePanel(main, scroller, composer)
+    };
+  }
   function collect(spec) {
     if (typeof spec !== 'string' && spec.paintedFooter) return collectPaintedFooter(spec);
     if (typeof spec !== 'string' && spec.outerWrappers) return collectOuterWrappers(spec);
     if (typeof spec !== 'string' && spec.scrollerOverlap) return collectScrollerOverlap(spec.scrollerOverlap);
     if (typeof spec !== 'string' && spec.sidebarActive) return collectSidebarActive(spec);
     if (typeof spec !== 'string' && spec.composerButtons) return collectComposerButtons(spec);
+    if (typeof spec !== 'string' && spec.modelCapsule) return collectModelCapsule();
+    if (typeof spec !== 'string' && spec.dotsView) return collectDotsView();
     if (typeof spec !== 'string' && spec.siblingsAfter) {
       const nodes = [];
       for (let node = document.querySelector(spec.siblingsAfter)?.nextElementSibling; node; node = node.nextElementSibling) nodes.push(node);
@@ -516,7 +901,8 @@
   const targets = { ...(TARGETS[site] || {}), ...(options.targets || {}) };
   const bottomSpec = BOTTOM_SELECTORS[site];
   const threadFooterNode = site === 'chatgpt' ? findThreadFooterNode() : null;
-  const dockNode = bottomSpec ? (document.querySelector(bottomSpec.dock) || threadFooterNode) : null;
+  const fallbackFooterNode = site === 'chatgpt' ? findComposerFooterContainer(document.querySelector('form[data-chatgpt-composer]')) : null;
+  const dockNode = bottomSpec ? (document.querySelector(bottomSpec.dock) || threadFooterNode || fallbackFooterNode) : null;
   const result = {
     probe: 'obsidian-prism-structure-probe',
     version: 1,
