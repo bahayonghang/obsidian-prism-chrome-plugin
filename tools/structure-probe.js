@@ -44,12 +44,15 @@
       userBubbles: '[data-user-message-bubble]',
       userBubbleAncestors: { ancestorsOf: '[data-user-message-bubble]', depth: 8 },
       legacyTurns: '[data-message-author-role], article[data-turn], [data-testid^="conversation-turn-"], .agent-turn',
-      composerForm: 'form[data-chatgpt-composer]',
+      composerForm: 'form[data-chatgpt-composer], form[data-composer-placement]',
       composerLayout: '[data-composer-layout]',
-      composerGrids: { selector: 'form[data-chatgpt-composer] *', where: 'grid' },
-      composerButtons: { composerButtons: 'form[data-chatgpt-composer] button', limit: 12 },
-      composerAncestors: { ancestorsOf: 'form[data-chatgpt-composer]', depth: 12 },
-      composerSiblings: { siblingsAfter: 'form[data-chatgpt-composer]' },
+      composerGrids: { selector: 'form[data-chatgpt-composer] *, form[data-composer-placement] *, [data-composer-layout] *', where: 'grid' },
+      composerButtons: { composerButtons: 'form[data-chatgpt-composer] button, form[data-composer-placement] button', limit: 12 },
+      composerAncestors: { ancestorsOf: 'form[data-chatgpt-composer], form[data-composer-placement]', depth: 12 },
+      composerSurfaceAncestors: { composerSurfaceAncestors: true },
+      composerWidthAB: { composerWidthAB: true },
+      workUtilityDrawer: { workUtilityDrawer: true },
+      composerSiblings: { siblingsAfter: 'form[data-chatgpt-composer], form[data-composer-placement]' },
       contentFades: { selector: '[class*="content-fade"], .content-fade, [class*="fade-mask"]', limit: 12 },
       threadBottomSiblings: { siblingsAfter: '#thread-bottom' },
       dockSiblings: { siblingsAfter: '#thread-bottom-container' },
@@ -59,13 +62,13 @@
       threadComposerBackdrop: '[data-thread-composer-backdrop]',
       scrollFooterSiblings: { siblingsAfter: '[data-thread-scroll-footer]' },
       composerBackdropSiblings: { siblingsAfter: '[data-thread-composer-backdrop]' },
-      scrollerOverlap: { scrollerOverlap: { composer: ['[data-composer-layout]', 'form[data-chatgpt-composer]'], footer: '#thread-bottom-container' } },
+      scrollerOverlap: { scrollerOverlap: { composer: ['[data-composer-layout]', 'form[data-chatgpt-composer]', 'form[data-composer-placement]'], footer: '#thread-bottom-container' } },
       cornerFloats: { cornerFloats: true },
       composerFooter: {
         paintedFooter: {
-          form: 'form[data-chatgpt-composer]',
-          composerLayout: 'form[data-chatgpt-composer] [data-composer-layout]',
-          editor: 'form[data-chatgpt-composer] [contenteditable="true"]'
+          form: 'form[data-chatgpt-composer], form[data-composer-placement]',
+          composerLayout: 'form[data-chatgpt-composer] [data-composer-layout], form[data-composer-placement] [data-composer-layout]',
+          editor: 'form[data-chatgpt-composer] [contenteditable="true"], form[data-composer-placement] [contenteditable="true"]'
         },
         markers: { scrollFooter: '[data-thread-scroll-footer]', composerBackdrop: '[data-thread-composer-backdrop]' }
       },
@@ -120,7 +123,7 @@
   const ANCHOR_STYLE_KEYS = ['anchorName', 'anchorScope', 'positionAnchor', 'positionArea', 'insetInlineStart', 'insetInlineEnd', 'insetBlockStart', 'insetBlockEnd', 'width'];
   const INTERACTIVE_SELECTOR = 'a[href],button,[role="button"],input,textarea,select';
   const CORNER_EXCLUDED_SELF = 'main, [role="main"]';
-  const CORNER_EXCLUDED_ANCESTOR = 'dialog, [role="dialog"], [aria-modal="true"], [data-op-owned], form[data-chatgpt-composer], input-area-v2, input-container';
+  const CORNER_EXCLUDED_ANCESTOR = 'dialog, [role="dialog"], [aria-modal="true"], [data-op-owned], form[data-chatgpt-composer], form[data-composer-placement], input-area-v2, input-container';
   const CUSTOM_PROPERTIES = [
     '--thread-content-max-width',
     '--thread-content-responsive-max-width',
@@ -784,7 +787,7 @@
   // v0.4.6 #57: Dots view read-only structural/cascade sampler (zero text, zero PII, zero hashed class names).
   function collectDotsView() {
     const main = document.querySelector('main, [role="main"]');
-    const form = document.querySelector('form[data-chatgpt-composer]');
+    const form = document.querySelector('form[data-chatgpt-composer], form[data-composer-placement]');
     const composer = form?.querySelector('[data-composer-layout]') || document.querySelector('[data-composer-layout]') || form;
     const scroller = findMessageScrollerNode();
     let composerBorder = { found: false };
@@ -863,6 +866,233 @@
       profileSidePanel: collectProfileSidePanel(main, scroller, composer)
     };
   }
+  function findComposerSurfaceNode() {
+    return (
+      document.querySelector('[data-op-composer-surface="true"]') ||
+      document.querySelector('form[data-composer-placement] [data-composer-layout]') ||
+      document.querySelector('form[data-chatgpt-composer] [data-composer-layout]') ||
+      document.querySelector('[data-composer-layout]') ||
+      document.querySelector('form[data-chatgpt-composer]') ||
+      document.querySelector('form[data-composer-placement]')
+    );
+  }
+  const ANCESTOR_CHAIN_STYLE_KEYS = [
+    'display', 'flexDirection', 'alignItems', 'justifyContent',
+    'width', 'minWidth', 'maxWidth', 'marginLeft', 'marginRight', 'position', 'zIndex'
+  ];
+  function describeNodeSummary(element) {
+    return {
+      tag: element.localName,
+      classes: [...element.classList].slice(0, 16).map(redactClass),
+      data: data(element),
+      role: element.getAttribute('role') || null,
+      rect: rect(element)
+    };
+  }
+  function describeAncestorLayer(element, depth) {
+    const cs = getComputedStyle(element);
+    const readVar = prop => {
+      const raw = cs.getPropertyValue(prop).trim();
+      return raw ? redactStyle(raw) : null;
+    };
+    return {
+      depth,
+      ...describeNodeSummary(element),
+      isContents: cs.display === 'contents',
+      style: readRedactedStyles(cs, ANCESTOR_CHAIN_STYLE_KEYS),
+      widthVars: {
+        '--thread-content-max-width': readVar('--thread-content-max-width'),
+        '--thread-content-responsive-max-width': readVar('--thread-content-responsive-max-width'),
+        '--thread-body-max-width': readVar('--thread-body-max-width')
+      }
+    };
+  }
+  // v0.4.7 #62: Full Composer Surface ancestor chain up to main (all display: contents layers, zero truncation).
+  function collectComposerSurfaceAncestors() {
+    const surface = findComposerSurfaceNode();
+    if (!surface) {
+      return { found: false, reachedMain: false, totalCount: 0, contentsCount: 0, nonContentsCount: 0, surface: null, chain: [] };
+    }
+    const chain = [];
+    let contentsCount = 0;
+    let reachedMain = false;
+    for (let node = surface.parentElement; node && !node.matches('body, html') && chain.length < 128; node = node.parentElement) {
+      const entry = describeAncestorLayer(node, chain.length + 1);
+      if (entry.isContents) contentsCount++;
+      chain.push(entry);
+      if (node.matches('main, [role="main"]')) {
+        reachedMain = true;
+        break;
+      }
+    }
+    return {
+      found: true,
+      reachedMain,
+      totalCount: chain.length,
+      contentsCount,
+      nonContentsCount: chain.length - contentsCount,
+      surface: describeAncestorLayer(surface, 0),
+      chain
+    };
+  }
+  function readRootDataAttr(root, name) {
+    if (!root || !root.hasAttribute(name)) return null;
+    return redactValue(root.getAttribute(name));
+  }
+  function countActiveDataMark(attr) {
+    return [...document.querySelectorAll(`[${attr}]`)].filter(node => node.getAttribute(attr) !== 'false').length;
+  }
+  // v0.4.7 #62: Extension width/compact state and same-frame reversible A/B widths on Composer Surface.
+  function collectComposerWidthAB() {
+    const root = document.documentElement;
+    const surface = findComposerSurfaceNode();
+    const contentWidth = readRootDataAttr(root, 'data-op-content-width');
+    const enabled = readRootDataAttr(root, 'data-op-enabled');
+    const composerRestyle = readRootDataAttr(root, 'data-op-composer');
+    const home = readRootDataAttr(root, 'data-op-home');
+    const compactMarks = {
+      surface: countActiveDataMark('data-op-composer-compact'),
+      grid: countActiveDataMark('data-op-composer-compact-grid')
+    };
+    if (!surface) {
+      return {
+        found: false,
+        contentWidth,
+        enabled,
+        composerRestyle,
+        home,
+        compactMarks,
+        widths: { current: null, composerRestyleOff: null, extensionOff: null }
+      };
+    }
+    const current = round(surface.getBoundingClientRect().width);
+    let composerRestyleOff = current;
+    let extensionOff = current;
+    if (root && typeof root.setAttribute === 'function' && typeof root.removeAttribute === 'function') {
+      const saved = ['data-op-composer', 'data-op-enabled'].map(name => ({
+        name,
+        existed: root.hasAttribute(name),
+        prev: root.getAttribute(name)
+      }));
+      try {
+        root.setAttribute('data-op-composer', 'false');
+        composerRestyleOff = round(surface.getBoundingClientRect().width);
+        root.setAttribute('data-op-enabled', 'false');
+        extensionOff = round(surface.getBoundingClientRect().width);
+      } finally {
+        for (const entry of saved) {
+          if (entry.existed) root.setAttribute(entry.name, entry.prev);
+          else root.removeAttribute(entry.name);
+        }
+      }
+    }
+    return {
+      found: true,
+      contentWidth,
+      enabled,
+      composerRestyle,
+      home,
+      compactMarks,
+      widths: { current, composerRestyleOff, extensionOff }
+    };
+  }
+  function findPaintedDrawerSurface(drawer) {
+    const queue = [drawer];
+    while (queue.length) {
+      const node = queue.shift();
+      if (!node || node.matches('button, [role="button"], svg, path, dialog, [role="dialog"], [role="menu"], [data-op-owned]')) continue;
+      const cs = getComputedStyle(node);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+      const paints = Boolean(
+        (cs.backgroundColor && !TRANSPARENT.test(cs.backgroundColor)) ||
+        (cs.backgroundImage && cs.backgroundImage !== 'none')
+      );
+      if (paints) return node;
+      for (const child of node.children) queue.push(child);
+    }
+    return drawer.querySelector('[role="group"]') || drawer;
+  }
+  // v0.4.7 #62: Work Utility drawer geometry and stacking relation against Composer Surface bottom edge.
+  function collectWorkUtilityDrawer() {
+    const surface = findComposerSurfaceNode();
+    if (!surface) return { found: false };
+    const surfaceRect = surface.getBoundingClientRect();
+    const surfaceCs = getComputedStyle(surface);
+    const cardTop = surfaceRect.top ?? surfaceRect.y;
+    const cardBottom = surfaceRect.bottom ?? (surfaceRect.y + surfaceRect.height);
+    let drawer = null;
+    let drawerCs = null;
+    let hasRoleGroup = false;
+    let buttonCount = 0;
+    const directChildren = [];
+    const collectDirectLayoutChildren = (parent, depth = 0) => {
+      for (const child of parent.children) {
+        if (getComputedStyle(child).display === 'contents' && depth < 3) {
+          collectDirectLayoutChildren(child, depth + 1);
+        } else {
+          directChildren.push(child);
+        }
+      }
+    };
+    collectDirectLayoutChildren(surface, 0);
+    for (const child of directChildren) {
+      if (child.matches('[data-op-owned], dialog, [role="dialog"], [role="menu"]')) continue;
+      if (child.querySelector('[contenteditable="true"], textarea')) continue;
+      const cs = getComputedStyle(child);
+      if (!/^(absolute|fixed)$/.test(cs.position || '')) continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+      if (/grid/.test(cs.display || '')) continue;
+      const roleGroup = child.matches('[role="group"]') || Boolean(child.querySelector('[role="group"]'));
+      const buttons = [...child.querySelectorAll('button, [role="button"]')];
+      if (!roleGroup && buttons.length === 0) continue;
+      const childRect = child.getBoundingClientRect();
+      const childTop = childRect.top ?? childRect.y;
+      const childBottom = childRect.bottom ?? (childRect.y + childRect.height);
+      if (!(childBottom > cardBottom - 1 || childTop >= cardTop + (surfaceRect.height || 0) * 0.5)) continue;
+      drawer = child;
+      drawerCs = cs;
+      hasRoleGroup = roleGroup;
+      buttonCount = buttons.length;
+      break;
+    }
+    if (!drawer) {
+      return {
+        found: false,
+        cardBottom: round(cardBottom),
+        cardPosition: redactStyle(surfaceCs.position || ''),
+        cardZIndex: redactStyle(surfaceCs.zIndex || '')
+      };
+    }
+    const drawerSurface = findPaintedDrawerSurface(drawer);
+    const drawerSurfaceRect = drawerSurface.getBoundingClientRect();
+    const drawerSurfaceCs = getComputedStyle(drawerSurface);
+    const drawerSurfaceTop = drawerSurfaceRect.top ?? drawerSurfaceRect.y;
+    const drawerSurfaceBottom = drawerSurfaceRect.bottom ?? (drawerSurfaceRect.y + drawerSurfaceRect.height);
+    const topDeltaPx = round(drawerSurfaceTop - cardBottom);
+    const overlapPx = round(Math.max(0, cardBottom - drawerSurfaceTop));
+    return {
+      found: true,
+      cardBottom: round(cardBottom),
+      cardPosition: redactStyle(surfaceCs.position || ''),
+      cardZIndex: redactStyle(surfaceCs.zIndex || ''),
+      cardBorderBottomWidth: redactStyle(surfaceCs.borderBottomWidth || '0px'),
+      drawerSurfaceTop: round(drawerSurfaceTop),
+      drawerSurfaceBottom: round(drawerSurfaceBottom),
+      topDeltaPx,
+      overlapPx,
+      overlapsCardBottom: drawerSurfaceTop < cardBottom - 0.5,
+      position: redactStyle(drawerCs.position || ''),
+      zIndex: redactStyle(drawerCs.zIndex || ''),
+      top: redactStyle(drawerCs.top || ''),
+      hasRoleGroup,
+      buttonCount,
+      drawer: describeNodeSummary(drawer),
+      drawerSurface: {
+        ...describeNodeSummary(drawerSurface),
+        style: readRedactedStyles(drawerSurfaceCs, ['position', 'zIndex', 'backgroundColor', 'borderRadius', 'borderTopWidth', 'borderBottomWidth'])
+      }
+    };
+  }
   function collect(spec) {
     if (typeof spec !== 'string' && spec.paintedFooter) return collectPaintedFooter(spec);
     if (typeof spec !== 'string' && spec.outerWrappers) return collectOuterWrappers(spec);
@@ -871,6 +1101,9 @@
     if (typeof spec !== 'string' && spec.composerButtons) return collectComposerButtons(spec);
     if (typeof spec !== 'string' && spec.modelCapsule) return collectModelCapsule();
     if (typeof spec !== 'string' && spec.dotsView) return collectDotsView();
+    if (typeof spec !== 'string' && spec.composerSurfaceAncestors) return collectComposerSurfaceAncestors();
+    if (typeof spec !== 'string' && spec.composerWidthAB) return collectComposerWidthAB();
+    if (typeof spec !== 'string' && spec.workUtilityDrawer) return collectWorkUtilityDrawer();
     if (typeof spec !== 'string' && spec.siblingsAfter) {
       const nodes = [];
       for (let node = document.querySelector(spec.siblingsAfter)?.nextElementSibling; node; node = node.nextElementSibling) nodes.push(node);

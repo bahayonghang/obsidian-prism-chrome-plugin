@@ -128,6 +128,10 @@ html[data-op-enabled="true"][data-op-effective-palette="obsidian"] {
   --op-send-shadow: inset 0 1px 0 #FFFFFF, 0 2px 8px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.12);
   --op-send-disabled-bg: rgba(255, 255, 255, 0.07);
   --op-send-disabled-fg: rgba(242, 243, 247, 0.28);
+  --op-composer-drawer-bg: rgba(15, 16, 21, 0.96);
+  --op-composer-drawer-sheen: linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0%, rgba(255, 255, 255, 0.015) 100%);
+  --op-composer-drawer-border: rgba(218, 228, 255, 0.09);
+  --op-composer-drawer-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.56);
 }
 
 /* 1B. Warm Basalt (暖炭玄岩 — Dark, warm neutral) */
@@ -196,6 +200,10 @@ html[data-op-enabled="true"][data-op-effective-palette="warm"] {
   --op-send-shadow: inset 0 1px 0 #FFFFFF, 0 2px 8px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.12);
   --op-send-disabled-bg: rgba(255, 255, 255, 0.07);
   --op-send-disabled-fg: rgba(242, 243, 247, 0.28);
+  --op-composer-drawer-bg: rgba(22, 21, 19, 0.96);
+  --op-composer-drawer-sheen: linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0%, rgba(255, 248, 236, 0.014) 100%);
+  --op-composer-drawer-border: rgba(245, 240, 230, 0.095);
+  --op-composer-drawer-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.52);
 }
 
 /* 1C. Daylight Crystal (白昼冷晶 — Light) */
@@ -264,6 +272,10 @@ html[data-op-enabled="true"][data-op-effective-palette="crystal"] {
   --op-send-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 8px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.12);
   --op-send-disabled-bg: rgba(15, 23, 42, 0.065);
   --op-send-disabled-fg: rgba(15, 23, 42, 0.30);
+  --op-composer-drawer-bg: #F2F6FC;
+  --op-composer-drawer-sheen: linear-gradient(180deg, rgba(15, 23, 42, 0.03) 0%, rgba(255, 255, 255, 0.35) 100%);
+  --op-composer-drawer-border: rgba(15, 23, 42, 0.12);
+  --op-composer-drawer-shadow: 0 8px 20px -10px rgba(30, 58, 138, 0.10);
 }
 
 /* 1D. Warm Alabaster (暖白画册 — Light, paper contrast) */
@@ -332,6 +344,10 @@ html[data-op-enabled="true"][data-op-effective-palette="alabaster"] {
   --op-send-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 8px rgba(42, 32, 20, 0.22), 0 0 0 1px rgba(42, 32, 20, 0.12);
   --op-send-disabled-bg: rgba(42, 32, 20, 0.065);
   --op-send-disabled-fg: rgba(42, 32, 20, 0.30);
+  --op-composer-drawer-bg: #F3EFE6;
+  --op-composer-drawer-sheen: linear-gradient(180deg, rgba(42, 32, 20, 0.03) 0%, rgba(255, 252, 246, 0.35) 100%);
+  --op-composer-drawer-border: rgba(42, 32, 20, 0.125);
+  --op-composer-drawer-shadow: 0 8px 20px -10px rgba(68, 52, 32, 0.10);
 }
 
 /* ==========================================================================

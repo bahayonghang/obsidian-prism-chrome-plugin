@@ -6,8 +6,8 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { controlGeometry } from './measure.mjs';
-import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, applyChatGPTDotsView } from './live-fixtures.mjs';
+import { controlGeometry, decodePNG, channelGap } from './measure.mjs';
+import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, applyChatGPTDotsView, applyChatGPTNextGenHome, applyChatGPTWorkUtilityDrawer } from './live-fixtures.mjs';
 
 /** The element that visibly paints the Composer Surface card on each host. */
 const CARD = { chatgpt: '[data-composer-layout]', gemini: '.text-input-field' };
@@ -125,8 +125,8 @@ async function assertHostNodesUnchanged(page, label) {
 }
 
 /** Attributes and layout-relevant computed styles of the card subtree. */
-async function cardSnapshot(page, host, { geometry = false } = {}) {
-  return page.locator(CARD[host]).evaluate((root, geometry) => {
+async function cardSnapshot(page, host, { geometry = false, selector = CARD[host] } = {}) {
+  return page.locator(selector).evaluate((root, geometry) => {
     const base = root.getBoundingClientRect();
     return [root, ...root.querySelectorAll('*')].map(node => {
       const style = getComputedStyle(node);
@@ -1022,6 +1022,7 @@ export async function checkTwoRowComposer(suite) {
   await checkWrappedChatGPTTrailing(suite);
   await checkChatGPTWorkModelCapsule(suite);
   await checkChatGPTDotsComposer(suite);
+  await checkChatGPTWorkUtilityDrawer(suite);
 }
 
 /**
@@ -1591,6 +1592,7 @@ async function checkChatGPTDotsComposer(suite) {
       assert.equal(state.compactAttr, 'true', `${label}: marked data-op-composer-compact`);
       assert.equal(state.compactGridAttr, 'true', `${label}: grid marked data-op-composer-compact-grid`);
       assert.equal(state.twoRowGridAttr, null, `${label}: skips two-row data-op-composer-grid`);
+      assert.equal(await page.locator('[data-op-composer-drawer="true"],[data-op-composer-drawer-surface="true"]').count(), 0, `${label}: Dots never marks Work Utility drawer`);
       assert.equal(state.gridColumnsCount, 3, `${label}: preserves 3-column single-line grid`);
       assert.deepEqual(state.card.borders, ['1px', '1px', '1px', '1px'], `${label}: @layer restores 1px borders on all four sides`);
       assert.deepEqual(state.card.borderStyles, ['solid', 'solid', 'solid', 'solid'], `${label}: @layer restores solid borders on all four sides`);
@@ -1833,5 +1835,343 @@ async function checkChatGPTDotsComposer(suite) {
     await assertHostNodesUnchanged(page, `${engine} chatgpt Dots stop()`);
     assert.deepEqual(errors, []);
     console.log(`PASS ${engine} chatgpt Dots compact single-line Composer Surface: @layer 1px borders, focus+rim, 4 palettes, 3 radii, multi-line/IME/+ menu, zero DOM reparenting & reversible`);
+  });
+}
+
+/**
+ * v0.4.7 #64: ChatGPT Work mode Utility drawer overlap elimination & Prism drawer surface.
+ * Verifies zero overlap / zero visible gap across 4 palettes x 3 corner presets and variable host reach-up
+ * (-12px / -20px / -32px / positioned+transformed), unoccluded card bottom 1px border & lower rounded corners
+ * (computed style, hit-test & rendered pixels), Prism tonal surface with 1px side/bottom borders & 0px top border,
+ * >= 4.5:1 button contrast, hover & keyboard :focus-visible, button clicks & unclipped popup menu, below-drawer
+ * suggestion card clearance, zero DOM reparenting, zero marks on Home Chat, and exact zero-residue restoration.
+ */
+async function checkChatGPTWorkUtilityDrawer(suite) {
+  const { engine } = suite;
+  const host = 'chatgpt';
+  const s = LIVE_SELECTORS.chatgpt;
+  const palettes = [
+    ['dark', 'palette', 'obsidian'],
+    ['dark', 'palette', 'warm'],
+    ['light', 'lightPreset', 'crystal'],
+    ['light', 'lightPreset', 'alabaster']
+  ];
+  const corners = [
+    ['sharp', 6],
+    ['balanced', 12],
+    ['soft', 16]
+  ];
+
+  await onLiveFixture(suite, host, { failure: 'chatgpt-work-drawer-failure', initial: { themeMode: 'dark', palette: 'obsidian' } }, async ({ page, errors }) => {
+    await applyChatGPTWorkUtilityDrawer(page, { enabled: true });
+
+    const nativeDrawer = await page.evaluate(({ cardSel, drawerSel, surfaceSel }) => {
+      const card = document.querySelector(cardSel);
+      const drawer = document.querySelector(drawerSel);
+      const surface = document.querySelector(surfaceSel);
+      const cr = card.getBoundingClientRect();
+      const sr = surface.getBoundingClientRect();
+      return {
+        cardBottom: cr.bottom,
+        surfaceTop: sr.top,
+        overlap: Math.round((cr.bottom - sr.top) * 10) / 10,
+        bg: getComputedStyle(surface).backgroundColor,
+        hasDrawer: Boolean(drawer)
+      };
+    }, { cardSel: s.nextGenComposerLayout, drawerSel: s.workUtilityDrawer, surfaceSel: s.workUtilityDrawerSurface });
+    assert.ok(nativeDrawer.hasDrawer && nativeDrawer.overlap >= 3, `${engine} chatgpt Work native baseline must reproduce drawer overlap (got ${nativeDrawer.overlap}px)`);
+
+    const workSnapshot = opts => cardSnapshot(page, host, { ...opts, selector: s.nextGenComposerLayout });
+    const nativeSnapshot = await workSnapshot({ geometry: true });
+    await rememberHostNodes(page);
+
+    await injectExtension(page, suite);
+    await page.waitForFunction(({ drawerSel, surfaceSel }) =>
+      document.querySelector(drawerSel)?.getAttribute('data-op-composer-drawer') === 'true' &&
+      document.querySelector(surfaceSel)?.getAttribute('data-op-composer-drawer-surface') === 'true',
+      { drawerSel: s.workUtilityDrawer, surfaceSel: s.workUtilityDrawerSurface });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    const metricsSummary = [];
+    for (const [theme, key, palette] of palettes) {
+      for (const [cornerPreset, radiusPx] of corners) {
+        const label = `${engine} chatgpt Work drawer ${palette}/${cornerPreset}`;
+        await patchConfig(page, { themeMode: theme, [key]: palette, cornerStyle: cornerPreset });
+        await page.waitForFunction(([t, p, c]) =>
+          document.documentElement.getAttribute('data-op-scheme') === t &&
+          document.documentElement.getAttribute('data-op-effective-palette') === p &&
+          document.documentElement.getAttribute('data-op-corners') === c,
+          [theme, palette, cornerPreset]);
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+        const state = await page.evaluate(({ cardSel, drawerSel, surfaceSel, suggSel, radiusPx }) => {
+          const card = document.querySelector(cardSel);
+          const drawer = document.querySelector(drawerSel);
+          const surface = document.querySelector(surfaceSel);
+          const sugg = document.querySelector(suggSel);
+          const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+          const cr = box(card);
+          const dr = box(drawer);
+          const sr = box(surface);
+          const sgr = box(sugg);
+          const ccs = getComputedStyle(card);
+          const scs = getComputedStyle(surface);
+          const pageBg = getComputedStyle(document.documentElement).backgroundColor;
+          const bodyBg = getComputedStyle(document.body).backgroundColor;
+          const btns = [...surface.querySelectorAll('button')].map(btn => {
+            const bcs = getComputedStyle(btn);
+            return { text: btn.textContent.trim(), color: bcs.color, bg: bcs.backgroundColor, rect: box(btn) };
+          });
+          const hitInfo = (x, y) => {
+            const el = document.elementFromPoint(x, y);
+            return {
+              ok: Boolean(el && !drawer.contains(el)),
+              x, y,
+              tag: el?.tagName || null,
+              cls: el?.className || ''
+            };
+          };
+          const cx = cr.left + cr.width / 2;
+          return {
+            drawerAttr: drawer.getAttribute('data-op-composer-drawer'),
+            surfaceAttr: surface.getAttribute('data-op-composer-drawer-surface'),
+            card: {
+              rect: cr,
+              bg: ccs.backgroundColor,
+              borderBottomWidth: ccs.borderBottomWidth,
+              borderBottomStyle: ccs.borderBottomStyle,
+              borderBottomColor: ccs.borderBottomColor,
+              radiusBL: ccs.borderBottomLeftRadius,
+              radiusBR: ccs.borderBottomRightRadius
+            },
+            drawer: { rect: dr },
+            surface: {
+              rect: sr,
+              bg: scs.backgroundColor,
+              bgImage: scs.backgroundImage,
+              backdrop: scs.backdropFilter || scs.webkitBackdropFilter || 'none',
+              borderTopWidth: scs.borderTopWidth,
+              borderTopStyle: scs.borderTopStyle,
+              borderRightWidth: scs.borderRightWidth,
+              borderBottomWidth: scs.borderBottomWidth,
+              borderLeftWidth: scs.borderLeftWidth,
+              borderStyles: [scs.borderRightStyle, scs.borderBottomStyle, scs.borderLeftStyle],
+              radii: [scs.borderTopLeftRadius, scs.borderTopRightRadius, scs.borderBottomRightRadius, scs.borderBottomLeftRadius],
+              overflow: scs.overflow
+            },
+            suggestions: { rect: sgr },
+            pageBg: pageBg && pageBg !== 'rgba(0, 0, 0, 0)' ? pageBg : bodyBg,
+            buttons: btns,
+            hitCardBottomBorder: hitInfo(cx, Math.round(cr.bottom) - 1),
+            hitLowerLeftCorner: hitInfo(cr.left + Math.max(2, radiusPx / 2), Math.round(cr.bottom) - 2),
+            hitLowerRightCorner: hitInfo(cr.right - Math.max(2, radiusPx / 2), Math.round(cr.bottom) - 2)
+          };
+        }, { cardSel: s.nextGenComposerLayout, drawerSel: s.workUtilityDrawer, surfaceSel: s.workUtilityDrawerSurface, suggSel: s.workSuggestions, radiusPx });
+
+        assert.equal(state.drawerAttr, 'true', `${label}: drawer marked data-op-composer-drawer`);
+        assert.equal(state.surfaceAttr, 'true', `${label}: drawer surface marked data-op-composer-drawer-surface`);
+
+        const topDelta = Math.round((state.surface.rect.top - state.card.rect.bottom) * 10) / 10;
+        assert.ok(topDelta >= -0.5 && topDelta <= 1.5, `${label}: drawer surface top (${state.surface.rect.top}) aligns cleanly to card bottom (${state.card.rect.bottom}) with zero overlap and zero gap (delta=${topDelta}px)`);
+        const containerDelta = Math.round((state.drawer.rect.top - state.card.rect.bottom) * 10) / 10;
+        assert.ok(containerDelta >= -0.5 && containerDelta <= 1.5, `${label}: drawer container top aligns cleanly to card bottom (delta=${containerDelta}px)`);
+
+        const leftInset = Math.round((state.surface.rect.left - state.card.rect.left) * 10) / 10;
+        const rightInset = Math.round((state.card.rect.right - state.surface.rect.right) * 10) / 10;
+        const minInset = Math.max(12, radiusPx);
+        assert.ok(leftInset >= minInset && rightInset >= minInset, `${label}: drawer inset (${leftInset}px / ${rightInset}px) >= ${minInset}px so lower ${radiusPx}px corners stay uncovered`);
+        assert.ok(Math.abs(leftInset - rightInset) <= 1.5, `${label}: drawer horizontally centered (${leftInset}px vs ${rightInset}px)`);
+        assert.ok(state.surface.rect.width < state.card.rect.width - 20, `${label}: drawer narrower than card (${state.surface.rect.width}px vs ${state.card.rect.width}px)`);
+
+        assert.equal(state.card.borderBottomWidth, '1px', `${label}: card keeps 1px bottom border`);
+        assert.equal(state.card.borderBottomStyle, 'solid', `${label}: card keeps solid bottom border`);
+        assert.equal(state.card.radiusBL, `${radiusPx}px`, `${label}: card bottom-left radius matches ${cornerPreset}`);
+        assert.equal(state.card.radiusBR, `${radiusPx}px`, `${label}: card bottom-right radius matches ${cornerPreset}`);
+        assert.equal(state.hitCardBottomBorder.ok, true, `${label}: card bottom 1px border is unoccluded by drawer (cardBottom=${state.card.rect.bottom}, drawerTop=${state.drawer.rect.top}, surfaceTop=${state.surface.rect.top}, hit=${JSON.stringify(state.hitCardBottomBorder)})`);
+        assert.equal(state.hitLowerLeftCorner.ok, true, `${label}: card lower-left corner is unoccluded by drawer (${JSON.stringify(state.hitLowerLeftCorner)})`);
+        assert.equal(state.hitLowerRightCorner.ok, true, `${label}: card lower-right corner is unoccluded by drawer (${JSON.stringify(state.hitLowerRightCorner)})`);
+
+        assert.notEqual(state.surface.bg, nativeDrawer.bg, `${label}: drawer surface uses Prism tone, not native host grey (${nativeDrawer.bg})`);
+        const sBg = parseRgba(state.surface.bg);
+        assert.ok(sBg && sBg.a >= 0.94, `${label}: opaque Prism drawer surface (${state.surface.bg})`);
+        assert.match(state.surface.bgImage, /linear-gradient\(/, `${label}: subtle Prism drawer sheen gradient present`);
+        assert.equal(state.surface.backdrop, 'none', `${label}: no backdrop-filter on drawer surface`);
+        assert.equal(state.surface.borderTopWidth, '0px', `${label}: drawer surface has 0px top border`);
+        assert.equal(state.surface.borderTopStyle, 'none', `${label}: drawer surface has no top border style`);
+        assert.deepEqual([state.surface.borderRightWidth, state.surface.borderBottomWidth, state.surface.borderLeftWidth], ['1px', '1px', '1px'], `${label}: drawer surface has 1px side & bottom borders`);
+        assert.deepEqual(state.surface.borderStyles, ['solid', 'solid', 'solid'], `${label}: drawer surface side & bottom borders are solid`);
+        assert.deepEqual(state.surface.radii, ['0px', '0px', `${radiusPx}px`, `${radiusPx}px`], `${label}: drawer bottom radii track ${cornerPreset} (${radiusPx}px)`);
+        assert.notEqual(state.surface.overflow, 'hidden', `${label}: drawer surface does not clip menus with overflow: hidden`);
+
+        assert.ok(state.buttons.length === 4, `${label}: all 4 drawer buttons present`);
+        for (const btn of state.buttons) {
+          const ratio = contrastRatioComposited(btn.color, state.surface.bg, state.pageBg);
+          assert.ok(ratio >= 4.5, `${label}: button "${btn.text}" contrast >= 4.5:1 (got ${ratio.toFixed(2)}:1)`);
+        }
+
+        const suggGap = Math.round((state.suggestions.rect.top - state.surface.rect.bottom) * 10) / 10;
+        assert.ok(suggGap >= 8, `${label}: below-drawer suggestion cards stay clear of drawer (gap=${suggGap}px)`);
+
+        // Rendered pixel verification: unoccluded card 1px bottom border, exposed lower corners, and Prism drawer surface != native #2f2f2f
+        const samplePixels = async clip => {
+          const rounded = { x: Math.max(0, Math.floor(clip.x)), y: Math.max(0, Math.floor(clip.y)), width: Math.max(1, Math.round(clip.width)), height: Math.max(1, Math.round(clip.height)) };
+          return decodePNG(await page.screenshot({ clip: rounded, scale: 'css', type: 'png', animations: 'disabled', caret: 'initial' }));
+        };
+        const cr = state.card.rect;
+        const sr = state.surface.rect;
+        const sampleX = Math.round(sr.right - 6);
+        const borderRowY = Math.round(cr.bottom) - 1;
+        const stripTop = borderRowY - 5;
+        const stripH = Math.max(24, Math.ceil(sr.bottom - stripTop) - 2);
+        const strip = await samplePixels({ x: sampleX, y: stripTop, width: 1, height: stripH });
+        const cardInteriorPx = strip.at(0, 1);
+        const cardBorderPx = strip.at(0, borderRowY - stripTop);
+        const drawerFillPx = strip.at(0, Math.min(stripH - 1, Math.round(sr.top) + Math.floor(sr.height / 2) - stripTop));
+        const nativeGrey = { r: 47, g: 47, b: 47 };
+        assert.ok(channelGap(drawerFillPx, nativeGrey) >= 14, `${label}: rendered drawer pixel rgb(${drawerFillPx.r},${drawerFillPx.g},${drawerFillPx.b}) differs from native host grey rgb(47,47,47)`);
+        assert.ok(channelGap(cardBorderPx, cardInteriorPx) >= 6, `${label}: rendered card bottom 1px border rgb(${cardBorderPx.r},${cardBorderPx.g},${cardBorderPx.b}) is physically visible against card interior rgb(${cardInteriorPx.r},${cardInteriorPx.g},${cardInteriorPx.b})`);
+
+        const cornerStrip = await samplePixels({ x: Math.floor(cr.left) + 2, y: Math.ceil(cr.bottom) + 4, width: 1, height: 1 });
+        const canvasStrip = await samplePixels({ x: Math.max(4, Math.floor(cr.left) - 20), y: Math.ceil(cr.bottom) + 4, width: 1, height: 1 });
+        assert.ok(channelGap(cornerStrip.at(0, 0), canvasStrip.at(0, 0)) <= 12, `${label}: area directly beneath lower-left card corner shows page canvas (inset drawer leaves rounded corner clear)`);
+
+        await assertHostNodesUnchanged(page, label);
+        if (cornerPreset === 'balanced') {
+          metricsSummary.push(`${palette}:topDelta=${topDelta}px,inset=${leftInset}px,suggGap=${suggGap}px,borderGap=${channelGap(cardBorderPx, cardInteriorPx)}`);
+        }
+      }
+    }
+
+    // Variable host reach-up test: -12px, -20px, -32px, plus relative top + translateY (no hardcoded 20px!)
+    await patchConfig(page, { themeMode: 'dark', palette: 'obsidian', cornerStyle: 'balanced' });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-op-effective-palette') === 'obsidian' && document.documentElement.getAttribute('data-op-corners') === 'balanced');
+    for (const [variant, css] of [
+      ['reach-12', '.work-utility-drawer-inner{margin-top:-12px;padding-top:8px}'],
+      ['reach-20', '.work-utility-drawer-inner{margin-top:-20px;padding-top:16px}'],
+      ['reach-32', '.work-utility-drawer-inner{margin-top:-32px;padding-top:28px}'],
+      ['reach-rel-transform', '.work-utility-drawer-inner{position:relative;top:-18px;transform:translateY(-10px);margin-top:-24px;padding-top:20px}'],
+      ['reach-tw4-translate', '.work-utility-drawer-inner{translate:0 -24px;margin-top:0;padding-top:20px}.work-utility-drawer-surface{translate:0 -12px}']
+    ]) {
+      const tag = await page.addStyleTag({ content: css });
+      await page.evaluate(() => ObsidianPrismRuntime.refresh());
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const geom = await page.evaluate(({ cardSel, surfaceSel, suggSel }) => {
+        const cr = document.querySelector(cardSel).getBoundingClientRect();
+        const sr = document.querySelector(surfaceSel).getBoundingClientRect();
+        const sgr = document.querySelector(suggSel).getBoundingClientRect();
+        return { topDelta: Math.round((sr.top - cr.bottom) * 10) / 10, suggGap: Math.round((sgr.top - sr.bottom) * 10) / 10 };
+      }, { cardSel: s.nextGenComposerLayout, surfaceSel: s.workUtilityDrawerSurface, suggSel: s.workSuggestions });
+      assert.ok(geom.topDelta >= -0.5 && geom.topDelta <= 1.5, `${engine} chatgpt Work drawer ${variant}: zero overlap and zero gap (delta=${geom.topDelta}px)`);
+      if (variant === 'reach-tw4-translate') {
+        assert.equal(geom.topDelta, 0, `${engine} chatgpt Work drawer ${variant}: Tailwind v4 translate neutralised cleanly (topDelta=${geom.topDelta}px)`);
+      }
+      assert.ok(geom.suggGap >= 8, `${engine} chatgpt Work drawer ${variant}: suggestion cards remain clear (gap=${geom.suggGap}px)`);
+      await tag.evaluate(node => node.remove());
+    }
+
+    // Hover, button clicks, unclipped popup menu, and keyboard Tab :focus-visible
+    const firstBtn = page.locator(`${s.workUtilityDrawerSurface} button`).first();
+    const restStyle = await firstBtn.evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, color: getComputedStyle(el).color }));
+    await firstBtn.hover();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const hoverStyle = await firstBtn.evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, color: getComputedStyle(el).color }));
+    assert.notEqual(hoverStyle.bg, restStyle.bg, `${engine} chatgpt Work drawer: hover elevates drawer button background`);
+
+    await firstBtn.click();
+    await page.waitForFunction(sel => {
+      const m = document.querySelector(sel);
+      return Boolean(m && !m.hidden);
+    }, s.workUtilityMenu);
+    const menuCheck = await page.evaluate(sel => {
+      const m = document.querySelector(sel);
+      const r = m.getBoundingClientRect();
+      const firstItem = m.querySelector('[role="menuitem"]');
+      const ir = firstItem.getBoundingClientRect();
+      const hit = document.elementFromPoint(ir.left + ir.width / 2, ir.top + ir.height / 2);
+      return {
+        inViewport: r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight && r.height > 20,
+        hitOk: Boolean(hit && (hit === firstItem || firstItem.contains(hit)))
+      };
+    }, s.workUtilityMenu);
+    assert.equal(menuCheck.inViewport, true, `${engine} chatgpt Work drawer: popup menu opens unclipped inside viewport`);
+    assert.equal(menuCheck.hitOk, true, `${engine} chatgpt Work drawer: popup menu item is clickable`);
+    await page.locator(`${s.workUtilityMenu} [role="menuitem"]`).first().click();
+
+    for (const idx of [1, 2, 3]) {
+      await page.locator(`${s.workUtilityDrawerSurface} button`).nth(idx).click();
+    }
+    const events = await page.evaluate(() => [...(window.__prismWorkDrawerEvents || [])]);
+    assert.deepEqual(events, ['Choose project', 'menu:Project Alpha', 'Files', 'Plugins', 'Open desktop app'], `${engine} chatgpt Work drawer: all buttons and popup menu execute host handlers`);
+
+    // Keyboard Tab reaches drawer button and triggers visible :focus-visible outline
+    await page.locator(s.voice).focus();
+    let reachedDrawerBtn = false;
+    for (let step = 0; step < 8; step++) {
+      await page.keyboard.press('Tab');
+      const focused = await page.evaluate(sel => {
+        const active = document.activeElement;
+        const surface = document.querySelector(sel);
+        if (!active || !surface?.contains(active)) return null;
+        const cs = getComputedStyle(active);
+        return { outlineWidth: cs.outlineWidth, outlineStyle: cs.outlineStyle, text: active.textContent.trim() };
+      }, s.workUtilityDrawerSurface);
+      if (focused) {
+        assert.equal(focused.outlineStyle, 'solid', `${engine} chatgpt Work drawer: keyboard Tab triggers solid :focus-visible outline on "${focused.text}"`);
+        assert.equal(focused.outlineWidth, '2px', `${engine} chatgpt Work drawer: keyboard Tab triggers 2px :focus-visible outline on "${focused.text}"`);
+        reachedDrawerBtn = true;
+        break;
+      }
+    }
+    assert.equal(reachedDrawerBtn, true, `${engine} chatgpt Work drawer: keyboard Tab reaches drawer buttons`);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.mouse.move(2, 2);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // Full zero-residue restoration across composerRestyle: false, Native Palette, site disable, extension disable, and stop()
+    for (const [name, off, on] of [
+      ['composerRestyle off', { composerRestyle: false }, { composerRestyle: true }],
+      ['Native Palette', { palette: 'host' }, { palette: 'obsidian' }],
+      ['site disabled', { enableChatGPT: false }, { enableChatGPT: true }],
+      ['extension disabled', { enabled: false }, { enabled: true }]
+    ]) {
+      await patchConfig(page, off);
+      await page.waitForFunction(() => document.querySelectorAll('[data-op-composer-drawer="true"],[data-op-composer-drawer-surface="true"]').length === 0);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const restored = await page.evaluate(({ cardSel, surfaceSel }) => {
+        const cr = document.querySelector(cardSel).getBoundingClientRect();
+        const surface = document.querySelector(surfaceSel);
+        const sr = surface.getBoundingClientRect();
+        return { bg: getComputedStyle(surface).backgroundColor, overlap: Math.round((cr.bottom - sr.top) * 10) / 10 };
+      }, { cardSel: s.nextGenComposerLayout, surfaceSel: s.workUtilityDrawerSurface });
+      assert.equal(restored.bg, nativeDrawer.bg, `${engine} chatgpt Work drawer ${name}: restores native host grey`);
+      assert.ok(restored.overlap >= 3, `${engine} chatgpt Work drawer ${name}: restores native host geometry (overlap=${restored.overlap}px)`);
+      if (name === 'composerRestyle off') {
+        assert.deepEqual(await workSnapshot(), stripGeometry(nativeSnapshot), `${engine} chatgpt Work drawer ${name}: zero attribute/layout residue`);
+      } else {
+        assert.deepEqual(await workSnapshot({ geometry: true }), nativeSnapshot, `${engine} chatgpt Work drawer ${name}: native card + drawer restored exactly`);
+      }
+      await patchConfig(page, on);
+      await page.waitForFunction(sel => document.querySelector(sel)?.getAttribute('data-op-composer-drawer') === 'true', s.workUtilityDrawer);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await page.waitForFunction(() => document.querySelectorAll('[data-op-composer-drawer="true"],[data-op-composer-drawer-surface="true"]').length === 0);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.deepEqual(await workSnapshot({ geometry: true }), nativeSnapshot, `${engine} chatgpt Work drawer stop(): native card + drawer restored exactly`);
+    await assertHostNodesUnchanged(page, `${engine} chatgpt Work drawer stop()`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Work Utility drawer: 4 palettes x 3 corners, variable reach-up, pixel/hit border check, menu/Tab, reversible (${metricsSummary.join(' | ')})`);
+  });
+
+  // Negative live check: next-gen Home Chat (without Work drawer) never receives drawer marks
+  await onLiveFixture(suite, host, { failure: 'chatgpt-home-chat-no-drawer-failure', initial: { themeMode: 'dark', palette: 'obsidian' } }, async ({ page, errors }) => {
+    await applyChatGPTNextGenHome(page, { enabled: true, withWorkDrawer: false });
+    await injectExtension(page, suite);
+    await page.waitForFunction(sel => document.querySelector(sel)?.getAttribute('data-op-composer-surface') === 'true', s.nextGenComposerLayout);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.locator('[data-op-composer-drawer="true"],[data-op-composer-drawer-surface="true"]').count(), 0, `${engine} chatgpt next-gen Home Chat: zero Work drawer marks`);
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    assert.deepEqual(errors, []);
   });
 }

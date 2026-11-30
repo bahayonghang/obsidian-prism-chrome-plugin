@@ -30,8 +30,8 @@ test('each site declares its native reading width and the elements that actually
     'main',
     '[class*="transcriptContent"]',
     'main [class*="--thread-content-responsive-max-width"]',
-    'main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"])'
-  ], 'ChatGPT: bridges --thread-content-max-width on main / Dots responsive-max-width shell and sizes transcript / Dots message column');
+    'main [class*="--thread-content-responsive-max-width"]:not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> [data-turn-key]):not([class*="transcriptContent"])'
+  ], 'ChatGPT: bridges --thread-content-max-width on main / Dots responsive-max-width shell and sizes transcript / Dots-only message column');
   assert.deepEqual(chatgpt.userTurnTargets, [
     '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
     '[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])',
@@ -52,8 +52,8 @@ test('each site declares its native reading width and the elements that actually
     '[data-thread-composer-backdrop="true"]',
     '[data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer])',
     '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]',
-    'main [class*="--thread-content-responsive-max-width"] :has(> form[data-chatgpt-composer]):not([data-thread-composer-backdrop="true"]):not([data-thread-composer-backdrop="true"] *):not(#thread-bottom):not(#thread-bottom *)'
-  ], 'ChatGPT: dock containers, Thread Footer [data-thread-composer-backdrop], and Dots responsive-max-width composer wrapper bridge reading width');
+    'main [class*="--thread-content-responsive-max-width"]:has([data-turn-key]):not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> form[data-chatgpt-composer]:not([data-composer-placement="home"])):not([data-thread-composer-backdrop="true"],[data-thread-composer-backdrop="true"] *,#thread-bottom,#thread-bottom *)'
+  ], 'ChatGPT: dock containers, Thread Footer [data-thread-composer-backdrop], and Dots-scoped responsive-max-width composer wrapper bridge reading width');
   assert.deepEqual(gemini.targets, [
     'chat-window',
     '.md-content > *',

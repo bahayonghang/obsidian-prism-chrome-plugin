@@ -44,7 +44,7 @@
           'main',
           '[class*="transcriptContent"]',
           'main [class*="--thread-content-responsive-max-width"]',
-          'main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"])'
+          'main [class*="--thread-content-responsive-max-width"]:not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> [data-turn-key]):not([class*="transcriptContent"])'
         ],
         userTurnTargets: [
           '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
@@ -66,7 +66,7 @@
           '[data-thread-composer-backdrop="true"]',
           '[data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer])',
           '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]',
-          'main [class*="--thread-content-responsive-max-width"] :has(> form[data-chatgpt-composer]):not([data-thread-composer-backdrop="true"]):not([data-thread-composer-backdrop="true"] *):not(#thread-bottom):not(#thread-bottom *)'
+          'main [class*="--thread-content-responsive-max-width"]:has([data-turn-key]):not(:has([class*="transcriptContent"],[data-thread-composer-backdrop="true"],#thread-bottom,[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"],button[data-selected-reasoning-effort])) :has(> form[data-chatgpt-composer]:not([data-composer-placement="home"])):not([data-thread-composer-backdrop="true"],[data-thread-composer-backdrop="true"] *,#thread-bottom,#thread-bottom *)'
         ]
       },
       threadColumns: '[class*="transcriptContent"], .thread, [data-testid="conversation-thread"], [class*="thread-content"]',
@@ -77,6 +77,7 @@
       composerGridAreas: ['leading', 'primary', 'trailing'],
       composerGridSlots: true,
       compactSingleLineComposer: true,
+      composerDrawer: true,
       canvasShellWalk: true,
       tailSpacers: '[data-testid="conversation-turn-spacer"], .thread-bottom-spacer',
       sidebars: ['#stage-slideover-sidebar', '#stage-sidebar', '#app-rail', '[data-testid="app-rail"]', '[data-testid="app-sidebar"]', '[data-testid="history-sidebar"]', '[data-testid="sidebar"]', '[data-testid="sidebar-container"]', '[data-testid="stage-thread-flyout"]', '[data-testid="conversation-history"]', '[data-testid="chat-history"]'],
@@ -1048,15 +1049,26 @@
     return null;
   }
   const isNonMessageTrigger = node => !node.closest('dialog,[role="dialog"],[aria-modal="true"]') && !node.closest(MESSAGE_AREAS);
-  function findModelTrigger(spec, root) {
-    return firstMatchingSelector(spec.modelTriggers, root, isNonMessageTrigger);
+  function drawerForScope(spec, root, composer = undefined) {
+    if (!spec?.composerDrawer || !root) return null;
+    if (composer !== undefined) return findComposerDrawer(spec, composer);
+    if (root.nodeType === 1) {
+      const direct = findComposerDrawer(spec, root);
+      if (direct) return direct;
+    }
+    return findComposerDrawer(spec, findComposer(spec, root));
   }
-  function findActiveModelLabel(spec, root) {
-    const triggerLabel = readModelTriggerLabel(findModelTrigger(spec, root));
+  function findModelTrigger(spec, root, composer = undefined) {
+    const drawer = drawerForScope(spec, root, composer);
+    return firstMatchingSelector(spec.modelTriggers, root, node => isNonMessageTrigger(node) && !isInsideDrawer(node, drawer));
+  }
+  function findActiveModelLabel(spec, root, composer = undefined) {
+    const drawer = drawerForScope(spec, root, composer);
+    const triggerLabel = readModelTriggerLabel(findModelTrigger(spec, root, composer));
     if (triggerLabel) return triggerLabel;
     let resolved = '';
     firstMatchingSelector(spec.modelLabels, root, node => {
-      if (!isNonMessageTrigger(node)) return false;
+      if (!isNonMessageTrigger(node) || isInsideDrawer(node, drawer)) return false;
       const label = readModelTriggerLabel(node);
       if (label) { resolved = label; return true; }
       return false;
@@ -1341,32 +1353,36 @@
     return filterOutermost(list);
   }
   function findVisibleAttachments(spec, messages, composer, root) {
+    const drawer = findComposerDrawer(spec, composer);
     const rawScopes = [...messages, composer?.parentElement || composer, root].filter(s => s && typeof s.querySelectorAll === 'function');
-    if (root && typeof root.querySelectorAll === 'function' && typeof root.contains === 'function' &&
-        rawScopes.every(s => s === root || root.contains(s))) {
-      return collectAttachments(spec.attachments, [root]);
-    }
-    return collectAttachments(spec.attachments, rawScopes);
+    const found = (root && typeof root.querySelectorAll === 'function' && typeof root.contains === 'function' &&
+        rawScopes.every(s => s === root || root.contains(s)))
+      ? collectAttachments(spec.attachments, [root])
+      : collectAttachments(spec.attachments, rawScopes);
+    return drawer ? found.filter(node => !isInsideDrawer(node, drawer)) : found;
   }
   function findComposerAttachments(spec, composer) {
     if (!composer || isOwned(composer)) return [];
-    return collectAttachments(spec.attachments, [composer]);
+    const drawer = findComposerDrawer(spec, composer);
+    return collectAttachments(spec.attachments, [composer]).filter(node => !isInsideDrawer(node, drawer));
   }
   function findComposerAddTrigger(spec, composer) {
     if (!composer || !spec.addTriggers) return null;
+    const drawer = findComposerDrawer(spec, composer);
     const scope = composer.parentElement || composer;
-    const isCandidate = node => composer.contains(node) && !node.classList.contains('send-button');
+    const isCandidate = node => composer.contains(node) && !isInsideDrawer(node, drawer) && !node.classList.contains('send-button');
     // Prefer icon-only or '+' buttons so 32px circular styling never clips text labels.
     return firstMatchingSelector(spec.addTriggers, scope, node => isCandidate(node) && textOf(node).trim().length <= 2) ||
       firstMatchingSelector(spec.addTriggers, scope, isCandidate);
   }
   function findComposerChips(spec, composer, addTrigger, modelTrigger) {
     if (!composer || !spec.composerChips) return [];
+    const drawer = findComposerDrawer(spec, composer);
     const chips = [];
     const scopes = [composer, composer.parentElement].filter(Boolean);
     for (const scope of scopes) {
       for (const node of scope.querySelectorAll(spec.composerChips)) {
-        if (isOwned(node) || !isVisible(node) || node === addTrigger || node === modelTrigger) continue;
+        if (isOwned(node) || !isVisible(node) || isInsideDrawer(node, drawer) || node === addTrigger || node === modelTrigger) continue;
         if (node.contains(addTrigger) || node.contains(modelTrigger) || node.classList?.contains('send-button')) continue;
         if (!chips.includes(node)) chips.push(node);
       }
@@ -1383,8 +1399,12 @@
   // styles/host-*.css name their areas; nothing is moved or wrapped (ADR-0002). An unknown layout stays native.
   const COMPOSER_SLOT_MARKS = ['data-op-composer-leading', 'data-op-composer-primary', 'data-op-composer-trailing'];
   const isAreaName = value => Boolean(value) && !/^(?:auto|-?\d+|span(?:\s+\d+)?)$/.test(value);
-  function composerGridSlots(spec, grid, editor, view) {
-    const children = [...grid.children].filter(child => !isOwned(child));
+  function composerGridSlots(spec, grid, editor, view, drawer = null) {
+    const children = [...grid.children].filter(child => {
+      if (isOwned(child) || isDrawerBranch(child, drawer)) return false;
+      const pos = getStyle(child, view)?.position;
+      return pos !== 'absolute' && pos !== 'fixed';
+    });
     // Our slot marks give children area names; only unmarked children show the host's own placement.
     const hostNamed = children.some(child => !COMPOSER_SLOT_MARKS.some(mark => child.hasAttribute(mark)) &&
       ['gridRowStart', 'gridRowEnd', 'gridColumnStart', 'gridColumnEnd'].some(key => isAreaName(view.getComputedStyle(child)[key])));
@@ -1411,6 +1431,7 @@
     const view = composer.ownerDocument?.defaultView;
     const editor = firstVisible(spec.editors, composer, node => composer.contains(node));
     if (!editor || !view?.getComputedStyle) return null;
+    const drawer = findComposerDrawer(spec, composer);
     const trailingArea = spec.composerGridAreas[spec.composerGridAreas.length - 1];
     for (let node = editor.parentElement; node; node = node.parentElement) {
       if (/grid/.test(view.getComputedStyle(node).display)) {
@@ -1418,6 +1439,7 @@
         let hostTrailing = null;
         for (const child of node.children) {
           if (COMPOSER_SLOT_MARKS.some(mark => child.hasAttribute(mark))) continue;
+          if (isDrawerBranch(child, drawer)) continue;
           const style = view.getComputedStyle(child);
           names.add(style.gridRowStart); names.add(style.gridColumnStart);
           if (!hostTrailing && !isOwned(child) && (style.gridColumnStart === trailingArea || style.gridRowStart === trailingArea)) {
@@ -1425,7 +1447,7 @@
           }
         }
         if (spec.composerGridAreas.every(name => names.has(name))) return { element: node, slots: null, trailing: hostTrailing };
-        const slots = spec.composerGridSlots ? composerGridSlots(spec, node, editor, view) : null;
+        const slots = spec.composerGridSlots ? composerGridSlots(spec, node, editor, view, drawer) : null;
         if (slots) return { element: node, slots, trailing: slots.trailing };
       }
       if (node === composer) break;
@@ -1475,6 +1497,109 @@
   function findComposerCard(spec, composer) {
     if (!composer) return null;
     return (spec?.composerCard && composer.closest?.(spec.composerCard)) || composer;
+  }
+  function isInsideDrawer(node, drawer) {
+    return Boolean(node && drawer?.container && (node === drawer.container || drawer.container.contains?.(node)));
+  }
+  function isDrawerBranch(node, drawer) {
+    return Boolean(node && drawer?.container && (node === drawer.container || drawer.container.contains?.(node) || node.contains?.(drawer.container)));
+  }
+  function lowestCommonAncestor(nodes, limit) {
+    if (!nodes?.length) return limit || null;
+    let anc = nodes[0].parentElement || nodes[0];
+    while (anc && anc !== limit) {
+      if (nodes.every(n => anc === n || anc.contains?.(n))) return anc;
+      anc = anc.parentElement;
+    }
+    return limit || anc;
+  }
+  function findComposerDrawer(spec, composer) {
+    if (!spec?.composerDrawer || !composer || isOwned(composer)) return null;
+    return getScanNodeCache('composerDrawer', composer, () => {
+      const view = composer.ownerDocument?.defaultView || global;
+      if (!view?.getComputedStyle) return null;
+      const composerRect = normalizeBox(composer.getBoundingClientRect?.());
+      if (!composerRect) return null;
+      const editor = firstVisible(spec.editors, composer, node => composer.contains(node));
+      const directChildren = [];
+      const collectDirectLayoutChildren = (parent, depth = 0) => {
+        for (const child of [...(parent?.children || [])]) {
+          if (!child || isOwned(child)) continue;
+          if (getStyle(child, view)?.display === 'contents' && depth < 3) {
+            collectDirectLayoutChildren(child, depth + 1);
+          } else {
+            directChildren.push(child);
+          }
+        }
+      };
+      collectDirectLayoutChildren(composer, 0);
+
+      const isDrawerSurfaceBox = node => {
+        if (!node) return false;
+        if (node.getAttribute?.('data-op-composer-drawer-surface') === 'true') return true;
+        const cs = getStyle(node, view);
+        if (!cs) return false;
+        if (isOpaqueOrGradientPaint(cs)) return true;
+        if (parseFloat(cs.borderBottomLeftRadius) >= 6 && parseFloat(cs.borderBottomRightRadius) >= 6) return true;
+        return parseFloat(cs.borderBottomWidth) > 0;
+      };
+
+      for (const child of directChildren) {
+        if (!isVisible(child)) continue;
+        if (editor && (child === editor || child.contains?.(editor))) continue;
+        if (child.matches?.(OVERLAY_EXCLUDED) || child.closest?.(OVERLAY_EXCLUDED) ||
+            child.querySelector?.('dialog,[role="dialog"],[aria-modal="true"]')) continue;
+        if (spec.attachments && child.matches?.(spec.attachments)) continue;
+        if (child.matches?.('[data-testid="composer-plus-btn"], [data-composer-leading-controls], [data-composer-trailing-controls], [data-composer-body]') ||
+            child.querySelector?.('[data-testid="composer-plus-btn"], [data-composer-leading-controls], [data-composer-body]')) continue;
+        if (getStyle(child, view)?.position !== 'absolute') continue;
+
+        const rawGroup = child.matches?.('[role="group"]')
+          ? child
+          : [...(child.querySelectorAll?.('[role="group"]') || [])].find(g => !isOwned(g) && isVisible(g) && !g.closest?.(OVERLAY_EXCLUDED));
+        const group = rawGroup && !isOwned(rawGroup) && isVisible(rawGroup) && !rawGroup.closest?.(OVERLAY_EXCLUDED) ? rawGroup : null;
+        const buttonScope = group || child;
+        const buttons = [...(buttonScope.querySelectorAll?.('button,[role="button"],a[href]') || [])].filter(btn =>
+          !isOwned(btn) && isVisible(btn) && !btn.closest?.(OVERLAY_EXCLUDED) &&
+          !(spec.attachments && btn.closest?.(spec.attachments))
+        );
+        const hasAttachmentDesc = Boolean(spec.attachments && child.querySelector?.(spec.attachments));
+        if (!group && hasAttachmentDesc) continue;
+        const minButtons = hasAttachmentDesc ? 2 : (group ? 1 : 2);
+        if (buttons.length < minButtons) continue;
+
+        const probeRect = normalizeBox((group || child).getBoundingClientRect?.());
+        if (!probeRect) continue;
+        const childRect = normalizeBox(child.getBoundingClientRect?.()) || probeRect;
+        if (childRect.bottom <= composerRect.bottom + 8 || probeRect.bottom <= composerRect.bottom + 8) continue;
+        if (probeRect.top <= composerRect.top + 8) continue;
+        if (probeRect.top < Math.min(composerRect.top + composerRect.height * 0.4, composerRect.bottom - 36)) continue;
+        if (childRect.top < composerRect.bottom - 40) continue;
+        if (childRect.right <= composerRect.left || childRect.left >= composerRect.right) continue;
+        if (probeRect.width < Math.min(composerRect.width * 0.35, 160)) continue;
+        if (childRect.height > 160 || probeRect.height > 160) continue;
+
+        const start = group || lowestCommonAncestor(buttons, child);
+        const chain = [];
+        for (let cur = start; cur; cur = cur.parentElement) {
+          if (getStyle(cur, view)?.display !== 'contents') chain.push(cur);
+          if (cur === child) break;
+        }
+        const innerCandidates = chain.filter(node => node !== child);
+        let surface = null;
+        for (let i = innerCandidates.length - 1; i >= 0; i--) {
+          if (isDrawerSurfaceBox(innerCandidates[i])) {
+            surface = innerCandidates[i];
+            break;
+          }
+        }
+        if (!surface) {
+          surface = isDrawerSurfaceBox(child) ? child : (group || start || child);
+        }
+        return { container: child, surface };
+      }
+      return null;
+    });
   }
   const CANVAS_SHELL_STOP = 'main,[role="main"],body,html,aside,[role="complementary"],nav,[role="navigation"],dialog,[role="dialog"],[aria-modal="true"]';
   const CANVAS_SHELL_PROTECTED = 'form,button,[role="button"],a[href],input,textarea,select';
@@ -1573,8 +1698,9 @@
   }
   function findComposerPrimaryAction(spec, composer, addTrigger, modelTrigger, trailing) {
     if (!composer || isOwned(composer)) return null;
+    const drawer = findComposerDrawer(spec, composer);
     const isCandidate = node => {
-      if (!node || node === composer || isOwned(node) || !isVisible(node) || !composer.contains(node)) return false;
+      if (!node || node === composer || isOwned(node) || !isVisible(node) || !composer.contains(node) || isInsideDrawer(node, drawer)) return false;
       if (node.closest?.('dialog,[role="dialog"],[aria-modal="true"]')) return false;
       if (addTrigger && (node === addTrigger || node.contains(addTrigger) || addTrigger.contains?.(node))) return false;
       if (modelTrigger && (node === modelTrigger || node.contains(modelTrigger) || modelTrigger.contains?.(node))) return false;
@@ -1825,10 +1951,11 @@
   function findComposerEmptyHeaders(spec, composer, grid, addTrigger, modelTrigger) {
     if (!composer || !grid?.element || isOwned(composer) || isOwned(grid.element)) return [];
     const editor = firstVisible(spec.editors, composer, node => composer.contains(node));
+    const drawer = findComposerDrawer(spec, composer);
     const view = composer.ownerDocument?.defaultView || global;
     const emptyHeaders = [];
     for (const child of [...(grid.element.children || [])]) {
-      if (!child || isOwned(child)) continue;
+      if (!child || isOwned(child) || isDrawerBranch(child, drawer)) continue;
       if (child === grid.trailing || child === grid.slots?.leading || child === grid.slots?.primary || child === grid.slots?.trailing) continue;
       if (editor && (child === editor || child.contains?.(editor))) continue;
       if (addTrigger && (child === addTrigger || child.contains?.(addTrigger))) continue;
@@ -1967,6 +2094,132 @@
     const right = Number.isFinite(Number(rect.right)) ? Number(rect.right) : left + width;
     const bottom = Number.isFinite(Number(rect.bottom)) ? Number(rect.bottom) : top + height;
     return { left, top, right, bottom, width, height };
+  }
+  const COMPOSER_MIN_WIDTH_TARGET = 280;
+  function computeComposerMinWidth({ composer, primary = null, primaryRect = null, panelRect = null, viewportWidth = 0 } = {}) {
+    if (!composer || isOwned(composer)) return null;
+    const view = composer.ownerDocument?.defaultView || global;
+    if (!view?.getComputedStyle) return null;
+    const px = value => {
+      const n = parseFloat(value);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    const pxLength = value => {
+      if (typeof value !== 'string' || !value.endsWith('px')) return null;
+      const n = parseFloat(value);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    };
+    const composerRect = normalizeBox(composer.getBoundingClientRect?.());
+    const pRect = normalizeBox(primaryRect || primary?.getBoundingClientRect?.());
+    const sPanelRect = normalizeBox(panelRect);
+
+    const ancestorsBottomUp = [];
+    let reachedPrimary = false;
+    for (let node = composer.parentElement, steps = 0; node && steps < 48; node = node.parentElement, steps++) {
+      const tag = (node.localName || node.tagName || '').toLowerCase();
+      if (tag === 'body' || tag === 'html') break;
+      const cs = getStyle(node, view);
+      if (cs?.display === 'contents') {
+        if (primary && node === primary) { reachedPrimary = true; break; }
+        continue;
+      }
+      ancestorsBottomUp.push({ node, cs });
+      if (primary && node === primary) { reachedPrimary = true; break; }
+    }
+    const chain = ancestorsBottomUp.reverse();
+    const chromes = chain.map(({ cs }) =>
+      px(cs?.paddingLeft) + px(cs?.paddingRight) + px(cs?.borderLeftWidth) + px(cs?.borderRightWidth)
+    );
+    const chromeAfter = new Array(chain.length).fill(0);
+    for (let i = chain.length - 2; i >= 0; i--) {
+      chromeAfter[i] = chromeAfter[i + 1] + chromes[i + 1];
+    }
+    const totalInnerChrome = chain.length ? chromeAfter[0] + chromes[0] : 0;
+
+    let avail = viewportWidth > 0 ? Math.max(0, viewportWidth - 32) : Infinity;
+    const panelOverlapOn = rect => {
+      if (!rect || !sPanelRect) return 0;
+      return Math.max(0, Math.min(rect.right, sPanelRect.right) - Math.max(rect.left, sPanelRect.left));
+    };
+    const primaryAvailWidth = rect => {
+      if (!rect) return Infinity;
+      let w = Math.max(0, rect.width - panelOverlapOn(rect));
+      if (viewportWidth > 0 && rect.left >= 0) {
+        const rightPanelW = sPanelRect && sPanelRect.left > rect.left ? sPanelRect.width : 0;
+        w = Math.min(w, Math.max(0, viewportWidth - rect.left - rightPanelW));
+      }
+      return w;
+    };
+    if (!reachedPrimary && pRect) {
+      const pCs = primary ? getStyle(primary, view) : null;
+      const pChrome = pCs ? (px(pCs.paddingLeft) + px(pCs.paddingRight) + px(pCs.borderLeftWidth) + px(pCs.borderRightWidth)) : 0;
+      avail = Math.min(avail, Math.max(0, primaryAvailWidth(pRect) - pChrome - totalInnerChrome));
+    }
+
+    let seenShrinkToFit = false;
+    let prevInner = null;
+    for (let i = 0; i < chain.length; i++) {
+      const { node, cs } = chain[i];
+      if (!cs) continue;
+      const elChrome = chromes[i];
+      const belowChrome = chromeAfter[i];
+      const maxW = pxLength(cs.maxWidth);
+      if (maxW !== null) {
+        const maxInner = cs.boxSizing === 'border-box' ? Math.max(0, maxW - elChrome) : maxW;
+        avail = Math.min(avail, Math.max(0, maxInner - belowChrome));
+      }
+      const elRect = node === primary && pRect ? pRect : normalizeBox(node.getBoundingClientRect?.());
+      const elInner = elRect ? Math.max(0, elRect.width - elChrome) : null;
+      if (node === primary && elRect) {
+        const availMain = primaryAvailWidth(elRect);
+        avail = Math.min(avail, Math.max(0, availMain - elChrome - belowChrome));
+        prevInner = Math.max(0, availMain - elChrome);
+        continue;
+      }
+      if (!elRect || elInner === null) continue;
+
+      const inlineWidth = typeof node.style?.width === 'string' ? node.style.width.trim() : '';
+      const explicitNumericInlineWidth = /^\d+(?:\.\d+)?(?:px|rem|em|%|vw|cqi|ch)$/i.test(inlineWidth);
+      const intrinsicInlineWidth = /(?:fit|min|max)-content/i.test(inlineWidth);
+      const composerOverflowsEl = Boolean(composerRect && composerRect.width > elInner - belowChrome + 0.5);
+      const atMaxWidth = maxW !== null && elRect.width >= maxW - 1.5;
+
+      let isShrinkToFit = false;
+      if (!explicitNumericInlineWidth && !composerOverflowsEl && !atMaxWidth) {
+        const parentCs = i > 0 ? chain[i - 1].cs : null;
+        const parentDisplay = parentCs?.display || '';
+        const display = cs.display || '';
+        const isFlexParent = /^(?:inline-)?flex$/.test(parentDisplay);
+        const isColumnFlexParent = isFlexParent && /^column/.test(parentCs?.flexDirection || '');
+        const isRowFlexParent = isFlexParent && !isColumnFlexParent;
+        const isGridParent = /^(?:inline-)?grid$/.test(parentDisplay);
+        const narrowerThanParent = prevInner !== null && elRect.width < prevInner - 1.5;
+        if (intrinsicInlineWidth || /^(?:inline|table)/.test(display) || (cs.float && cs.float !== 'none')) {
+          isShrinkToFit = true;
+        } else if ((cs.position === 'absolute' || cs.position === 'fixed') && (cs.left === 'auto' || cs.right === 'auto')) {
+          isShrinkToFit = true;
+        } else if (isColumnFlexParent && narrowerThanParent) {
+          const stretches = cs.alignSelf === 'stretch' || (cs.alignSelf === 'auto' && (parentCs?.alignItems === 'stretch' || parentCs?.alignItems === 'normal' || !parentCs?.alignItems));
+          const asymmetricMargins = Math.abs(px(cs.marginLeft) - px(cs.marginRight)) > 1;
+          if (!stretches || asymmetricMargins) isShrinkToFit = true;
+        } else if (isGridParent && narrowerThanParent) {
+          const stretches = cs.justifySelf === 'stretch' || (cs.justifySelf === 'auto' && (parentCs?.justifyItems === 'stretch' || parentCs?.justifyItems === 'normal' || !parentCs?.justifyItems));
+          if (!stretches) isShrinkToFit = true;
+        } else if (isRowFlexParent && narrowerThanParent && parseFloat(cs.flexGrow || '0') === 0 && (cs.flexBasis === 'auto' || !cs.flexBasis)) {
+          isShrinkToFit = true;
+        }
+      }
+
+      if (isShrinkToFit) {
+        seenShrinkToFit = true;
+      } else if (!seenShrinkToFit || explicitNumericInlineWidth || composerOverflowsEl) {
+        avail = Math.min(avail, Math.max(0, elInner - belowChrome));
+      }
+      prevInner = elInner;
+    }
+
+    if (!Number.isFinite(avail) || avail >= COMPOSER_MIN_WIDTH_TARGET) return null;
+    return Math.max(0, Math.floor(avail));
   }
   function boxOverlapArea(a, b, pad = 0) {
     if (!a || !b) return 0;
@@ -2199,7 +2452,11 @@
     const messages = () => cached('messages', () => mergeSortedByDocumentOrder(userTurns(), assistantTurns()));
     const primarySurface = () => cached('primarySurface', () => findPrimary(spec, root));
     const composerSurface = () => cached('composerSurface', () => findComposer(spec, root));
-    const modelSelectorTrigger = () => cached('modelSelectorTrigger', () => findModelTrigger(spec, root));
+    const modelSelectorTrigger = () => cached('modelSelectorTrigger', () => findModelTrigger(spec, root, composerSurface()));
+    const composerDrawer = composer => {
+      const comp = composer === undefined ? composerSurface() : composer;
+      return findComposerDrawer(spec, comp);
+    };
     const composerGrid = composer => {
       const comp = composer === undefined ? composerSurface() : composer;
       return cachedByArg('composerGrid', comp, () => findComposerGrid(spec, comp));
@@ -2256,6 +2513,7 @@
         return findComposerBelowSiblings(comp, resolvedDock, primary, allMessages[allMessages.length - 1] || null);
       },
       composerGrid,
+      composerDrawer,
       isCompactSingleLineComposer: (composer, grid, modelTrigger) => {
         const comp = composer === undefined ? composerSurface() : composer;
         const resolvedGrid = grid === undefined ? composerGrid(comp) : grid;
@@ -2293,7 +2551,7 @@
         return findComposerPrimaryAction(spec, comp, composerAddTrigger(comp), modelSelectorTrigger(), grid?.trailing || null);
       },
       composerAttachments: (composer) => findComposerAttachments(spec, composer === undefined ? composerSurface() : composer),
-      activeModelLabel: () => cached('activeModelLabel', () => findActiveModelLabel(spec, root)),
+      activeModelLabel: () => cached('activeModelLabel', () => findActiveModelLabel(spec, root, composerSurface())),
       composerChips: (composer) => {
         const comp = composer === undefined ? composerSurface() : composer;
         return findComposerChips(spec, comp, composerAddTrigger(comp), modelSelectorTrigger());
@@ -2321,6 +2579,6 @@
     });
   }
   global.ObsidianPrismAdapters = Object.freeze({
-    forHost, contentWidthTarget, computeReadingWidthMetrics, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
+    forHost, contentWidthTarget, computeReadingWidthMetrics, computeComposerMinWidth, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
   });
 })(globalThis);

@@ -155,6 +155,49 @@ button[data-selected-reasoning-effort] [data-reasoning-effort]:not([aria-hidden=
 .dots-profile-title{font-size:15px;font-weight:600;margin:0}
 .dots-profile-actions{display:flex;gap:8px}
 .dots-profile-actions button{height:32px;padding:0 12px;border-radius:8px;background:#262626;font-size:13px}
+/* 2026-11-30 v0.4.7 #62 next-gen ChatGPT Home Chat & Work Utility drawer variants (inactive until
+ * applyChatGPTNextGenHome / applyChatGPTWorkUtilityDrawer builds them):
+ * - Outer [class*="--thread-content-responsive-max-width"] shell carries --thread-content-responsive-max-width: 48rem.
+ * - Vertical flex column holds multiple display: contents wrappers around the form's vertical flex parent
+ *   (no explicit width: 100%, relying on flex align-items: stretch natively).
+ * - form[data-composer-placement="home"][data-chatgpt-composer] -> [data-composer-layout="multiline"]
+ *   (role="presentation", position: relative; z-index: 10) -> [data-composer-body][data-composer-layout="multiline"]
+ *   (z-index: 1 native opaque card) -> [data-composer-rows="stacked"][data-composer-footer-responsive]
+ *   (display: grid; container-type: inline-size; padding: 10px 8px 8px).
+ * - Work Utility drawer is an absolutely positioned direct child of [data-composer-layout="multiline"]
+ *   (position: absolute; z-index: 0; top: 100%) whose inner wrapper reaches up 20px (margin-top: -20px; padding-top: 16px)
+ *   so the opaque host-grey bottom-rounded (0 0 16px 16px) drawer surface sits 4px above the card border-box bottom
+ *   natively (5px under Prism's 1px bottom border), above suggestion cards below the drawer.
+ * Inferred: exact home heading typography, native drawer surface grey (#2f2f2f), button padding, and suggestion card sizing. */
+.nextgen-resp-shell{flex:1 1 0;min-height:0;width:100%;display:flex;flex-direction:column;--thread-content-responsive-max-width:48rem;--thread-content-max-width:var(--thread-content-responsive-max-width,48rem)}
+.nextgen-home-stage{flex:1 1 0;min-height:0;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 20px}
+.nextgen-home-heading{margin:0 0 24px;font-size:28px;line-height:1.25;font-weight:600;text-align:center}
+.nextgen-contents-wrap{display:contents}
+.nextgen-composer-column{width:100%;max-width:var(--thread-content-responsive-max-width,48rem);margin-inline:auto;display:flex;flex-direction:column}
+.nextgen-composer-flex-wrap{display:flex;flex-direction:column}
+form[data-composer-placement="home"]{width:100%;background:transparent}
+form[data-composer-placement="home"] > [data-composer-layout="multiline"]{position:relative;z-index:10;background:transparent;border:0;border-radius:28px;padding:0;box-shadow:none}
+form[data-composer-placement="home"] [data-composer-body][data-composer-layout="multiline"]{position:relative;z-index:1;background-color:rgba(48,48,48,.95);border-radius:28px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+form[data-composer-placement="home"] [data-composer-rows="stacked"][data-composer-footer-responsive]{display:grid;container-type:inline-size;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"primary primary expansion" "leading . trailing";align-items:center;column-gap:6px;row-gap:6px;padding:10px 8px 8px}
+form[data-composer-placement="home"] [data-composer-leading-controls]{grid-area:leading;display:flex;align-items:center}
+form[data-composer-placement="home"] .nextgen-composer-primary{grid-area:primary;min-width:0}
+form[data-composer-placement="home"] [data-composer-expansion-control]{grid-area:expansion;display:flex;align-items:center}
+form[data-composer-placement="home"] [data-composer-trailing-controls]{grid-area:trailing;display:flex;align-items:center;gap:4px}
+form[data-composer-placement="home"] [data-composer-leading-controls] button,form[data-composer-placement="home"] [data-composer-trailing-controls] button{height:36px;min-width:36px;display:inline-flex;align-items:center;justify-content:center;gap:4px;border-radius:999px;padding:0 8px}
+form[data-composer-placement="home"] [contenteditable="true"][role="textbox"]{min-height:24px;max-height:208px;overflow-y:auto;outline:none;padding:6px 4px;white-space:pre-wrap;overflow-wrap:anywhere}
+form[data-composer-placement="home"] [contenteditable="true"][role="textbox"] p{margin:0}
+form[data-composer-placement="home"] [contenteditable="true"][role="textbox"] p.placeholder:first-child::before{content:attr(data-placeholder);color:#9b9b9b;float:left;height:0;pointer-events:none}
+.work-utility-drawer{position:absolute;z-index:0;top:100%;left:0;right:0}
+.work-utility-drawer-inner{margin-top:-20px;padding-top:16px}
+.work-utility-drawer-surface{display:flex;align-items:center;gap:6px;padding:10px 12px 8px;background:#2f2f2f;border-radius:0 0 16px 16px;color:var(--text-secondary);font-size:13px;line-height:18px}
+.work-utility-drawer-surface button{height:28px;padding:0 10px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;background:transparent;color:inherit;font-size:13px;white-space:nowrap}
+.work-utility-drawer-surface button:hover{background:rgba(255,255,255,.08);color:var(--text-primary)}
+.work-utility-menu{position:fixed;z-index:40;min-width:180px;padding:6px;border-radius:12px;background:#262626;border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 28px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:2px}
+.work-utility-menu[hidden]{display:none}
+.work-utility-menu button{height:32px;padding:0 10px;border-radius:8px;text-align:left;font-size:13px;color:var(--text-primary)}
+.work-utility-menu button:hover{background:rgba(255,255,255,.08)}
+.nextgen-home-suggestions{width:100%;max-width:var(--thread-content-responsive-max-width,48rem);margin:68px auto 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.nextgen-suggestion-card{padding:12px 14px;border-radius:14px;background:#2a2a2a;border:1px solid rgba(255,255,255,.08);font-size:13px;line-height:1.45;color:var(--text-secondary)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 </style></head><body><div class="page">
 <div id="stage-slideover-sidebar"><div class="sidebar-rail"><button type="button" aria-label="Home" data-uniform="" data-selected="" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9H4z"/></svg></button><button type="button" aria-label="Library" data-uniform=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg></button><button type="button" aria-label="Explore" data-uniform=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm3 6-2 4-4 2 2-4z"/></svg></button></div><nav aria-label="Chat history"><a href="#new">New chat</a><a href="#search">Search chats</a><div class="sidebar-heading">Chats</div><div role="group" aria-current="page"><a href="/c/68f0c2a1-4d3b-4e8a-9c71-2b5e8f0a6d13" aria-current="page">Synthetic layout review</a></div><a href="/c/1b7e9d40-8a2c-4f61-b3e5-7c0d2a9f8e64">Another placeholder thread</a><a href="/c/9a3c5e71-0f2d-4b8e-a6c4-3d1e7b9f2a05">Offline sample notes</a></nav></div>

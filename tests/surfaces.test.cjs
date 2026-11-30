@@ -1224,7 +1224,7 @@ test('v0.4.0 handover: same-realm double-injection keeps active marks flicker-fr
     'data-op-code-header', 'data-op-code-icon-fill', 'data-op-code-icon-stroke',
     'data-op-composer-dock', 'data-op-thread-footer', 'data-op-composer-overlaid', 'data-op-composer-scrim', 'data-op-thread-scroller', 'data-op-scroller-fade',
     'data-op-composer-empty-sibling', 'data-op-composer-disclaimer', 'data-op-thread-spacer',
-    'data-op-composer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
+    'data-op-composer-surface', 'data-op-composer-drawer', 'data-op-composer-drawer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
     'data-op-composer-trailing', 'data-op-composer-toolbar', 'data-op-composer-add', 'data-op-model-capsule',
     'data-op-model-capsule-item', 'data-op-composer-primary-action', 'data-op-composer-attachment',
     'data-op-composer-chip', 'data-op-composer-backdrop', 'data-op-sidebar-surface', 'data-op-sidebar-active', 'data-op-sidebar-active-tile'
@@ -2716,4 +2716,193 @@ test('v0.4.6 #59: runtime marks Dots compact single-line composer, canvas shells
   assert.equal(panel.getAttribute('data-op-side-panel'), null);
   assert.equal(e.docEl.style.getPropertyValue('--op-reading-width'), '');
   assert.equal(e.docEl.style.getPropertyValue('--op-dock-offset-x'), '');
+});
+
+test('v0.4.7 #64: runtime marks Work Utility drawer & surface reversibly, clears on composerRestyle/Native Palette/disable/handover/stop, and leaves Chat/Dots/Gemini unmarked', async () => {
+  let activeDrawer = null;
+  const ctx = createRuntimeDom({ composerRestyle: true, palette: 'obsidian', themeMode: 'dark' }, {
+    host: 'chatgpt',
+    adapterExtra: {
+      composerDrawer: () => activeDrawer
+    }
+  });
+  const e = Object.fromEntries(ctx.elements);
+  const drawerEl = ctx.makeEl('div');
+  const drawerSurfaceEl = ctx.makeEl('div', { role: 'group' });
+  drawerEl.append(drawerSurfaceEl);
+  e.composer.append(drawerEl);
+  activeDrawer = { container: drawerEl, surface: drawerSurfaceEl };
+
+  ctx.runtime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true', 'marks drawer container with data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), 'true', 'marks drawer surface with data-op-composer-drawer-surface');
+
+  // composerRestyle: false clears both marks
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: false } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'composerRestyle: false clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'composerRestyle: false clears data-op-composer-drawer-surface');
+
+  // Re-enable composerRestyle -> re-applies; Native Palette -> clears both
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), 'true');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'host', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'Native Palette clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'Native Palette clears data-op-composer-drawer-surface');
+
+  // Re-enable -> handover reload adopts marks cleanly -> site disable, extension disable, and stop() leave zero residue
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  clearRuntimeGlobal(ctx);
+  ctx.h.load('src/content.js');
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true', 'handover preserves data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), 'true', 'handover preserves data-op-composer-drawer-surface');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, enableChatGPT: false, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'site disable after handover clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'site disable after handover clears data-op-composer-drawer-surface');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, enableChatGPT: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), 'true');
+  ctx.h.context.ObsidianPrismRuntime.stop();
+  assert.equal(drawerEl.getAttribute('data-op-composer-drawer'), null, 'stop() clears data-op-composer-drawer');
+  assert.equal(drawerSurfaceEl.getAttribute('data-op-composer-drawer-surface'), null, 'stop() clears data-op-composer-drawer-surface');
+
+  // Chat / Dots / Gemini without drawer produce zero drawer marks
+  for (const [label, host, extra] of [
+    ['Chat', 'chatgpt', { composerDrawer: () => null }],
+    ['Dots', 'chatgpt', { isCompactSingleLineComposer: () => true, composerDrawer: () => null }],
+    ['Gemini', 'gemini', { composerDrawer: () => null }]
+  ]) {
+    const other = createRuntimeDom({ composerRestyle: true, palette: 'obsidian', themeMode: 'dark' }, { host, adapterExtra: extra });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const marked = [...other.elements.values()].filter(el =>
+      el?.getAttribute?.('data-op-composer-drawer') === 'true' || el?.getAttribute?.('data-op-composer-drawer-surface') === 'true'
+    );
+    assert.equal(marked.length, 0, `${label}: zero drawer marks`);
+    other.runtime.stop();
+  }
+});
+
+test('v0.4.7 review: --op-composer-min-width tracks narrow ChatGPT columns, stays untouched on Gemini, tears down cleanly, and dock avoidance unions Work drawer rect', async () => {
+  const styles = new Map();
+  let colMaxWidth = '220px';
+  let colWidth = 220;
+  let activeDrawer = null;
+  const ctx = createRuntimeDom({ composerRestyle: true, palette: 'obsidian', themeMode: 'dark', contentWidth: 'wide' }, {
+    host: 'chatgpt',
+    getComputedStyle: el => styles.get(el) || { display: 'block', position: 'static', maxWidth: 'none', paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box' },
+    adapterExtra: {
+      composerDrawer: () => activeDrawer
+    }
+  });
+  const e = Object.fromEntries(ctx.elements);
+  ctx.h.context.innerWidth = 1707;
+  ctx.h.context.innerHeight = 900;
+  e.docEl.clientWidth = 1707;
+  e.docEl.clientHeight = 900;
+  e.composerCol.append(e.composer);
+  e.primary.append(e.composerCol);
+  e.primary.getBoundingClientRect = () => ({ left: 260, top: 0, right: 1707, bottom: 900, width: 1447, height: 900 });
+  e.composerCol.getBoundingClientRect = () => ({ left: 320, top: 300, right: 320 + colWidth, bottom: 420, width: colWidth, height: 120 });
+  e.composer.getBoundingClientRect = () => ({ left: 320, top: 300, right: 320 + colWidth, bottom: 420, width: colWidth, height: 120 });
+  styles.set(e.composerCol, {
+    get display() { return 'block'; },
+    get maxWidth() { return colMaxWidth; },
+    paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box'
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 25));
+  ctx.runtime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 190));
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '220px', 'narrow 220px ChatGPT column writes --op-composer-min-width: 220px');
+
+  // composerRestyle: false and Native Palette clear --op-composer-min-width cleanly.
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: false, contentWidth: 'wide' } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '', 'composerRestyle: false clears --op-composer-min-width');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true, contentWidth: 'wide' } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '220px');
+
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'host', themeMode: 'dark', composerRestyle: true, contentWidth: 'wide' } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '', 'Native Palette clears --op-composer-min-width');
+
+  // Re-enable -> handover adopts --op-composer-min-width -> widening clears it -> narrowing restores -> stop() clears it.
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', { [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, palette: 'obsidian', themeMode: 'dark', composerRestyle: true, contentWidth: 'wide' } });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '220px');
+  clearRuntimeGlobal(ctx);
+  ctx.h.load('src/content.js');
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '220px', 'handover preserves --op-composer-min-width');
+
+  colMaxWidth = '768px';
+  colWidth = 768;
+  ctx.h.context.ObsidianPrismRuntime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 190));
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '', 'wide column clears --op-composer-min-width');
+
+  // Short-viewport 820x500 dock avoidance unions visible Work drawer rect with composer card rect.
+  const drawerEl = ctx.makeEl('div');
+  const drawerSurfaceEl = ctx.makeEl('div', { role: 'group' });
+  drawerEl.append(drawerSurfaceEl);
+  e.composer.append(drawerEl);
+  activeDrawer = { container: drawerEl, surface: drawerSurfaceEl };
+  ctx.h.context.innerWidth = 820;
+  ctx.h.context.innerHeight = 500;
+  e.docEl.clientWidth = 820;
+  e.docEl.clientHeight = 500;
+  // Composer card sits ABOVE default dock band (bottom=420 < 444), while Work drawer drops INTO dock band (420..464).
+  e.composer.getBoundingClientRect = () => ({ left: 260, top: 320, right: 780, bottom: 420, width: 520, height: 100 });
+  drawerSurfaceEl.getBoundingClientRect = () => ({ left: 274, top: 420, right: 766, bottom: 464, width: 492, height: 44 });
+  const dockEl = e.body.querySelector('#op-bottom-dock');
+  assert.ok(dockEl, '#op-bottom-dock mounted');
+  dockEl.getBoundingClientRect = () => ({ left: 635, top: 444, right: 800, bottom: 482, width: 165, height: 38 });
+  ctx.h.context.ObsidianPrismRuntime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 190));
+  const offX = parseFloat(e.docEl.style.getPropertyValue('--op-dock-offset-x') || '0');
+  const offY = parseFloat(e.docEl.style.getPropertyValue('--op-dock-offset-y') || '0');
+  assert.ok(offX > 0 || offY > 0, `dock avoidance shifts around Work Utility drawer on 820x500 (offsetX=${offX}, offsetY=${offY})`);
+  const dockRight = 820 - 20 - offX;
+  const dockBottom = 500 - 18 - offY;
+  const dockLeft = dockRight - 165;
+  const dockTop = dockBottom - 38;
+  const overlapsDrawer = Math.min(dockRight, 766) - Math.max(dockLeft, 274) > 0 && Math.min(dockBottom, 464) - Math.max(dockTop, 420) > 0;
+  assert.equal(overlapsDrawer, false, `shifted dock (${dockLeft}..${dockRight}, ${dockTop}..${dockBottom}) clears Work drawer (274..766, 420..464)`);
+
+  colMaxWidth = '220px';
+  colWidth = 220;
+  ctx.h.context.ObsidianPrismRuntime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 190));
+  ctx.h.context.ObsidianPrismRuntime.stop();
+  assert.equal(e.docEl.style.getPropertyValue('--op-composer-min-width'), '', 'stop() clears --op-composer-min-width');
+
+  // Gemini never writes --op-composer-min-width even in a narrow 220px column (Out of Scope).
+  const gemStyles = new Map();
+  const gem = createRuntimeDom({ composerRestyle: true, palette: 'obsidian', themeMode: 'dark', contentWidth: 'wide' }, {
+    host: 'gemini',
+    getComputedStyle: el => gemStyles.get(el) || { display: 'block', position: 'static', maxWidth: 'none', paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box' }
+  });
+  const ge = Object.fromEntries(gem.elements);
+  ge.composerCol.append(ge.composer);
+  ge.primary.append(ge.composerCol);
+  ge.composerCol.getBoundingClientRect = () => ({ left: 320, top: 300, right: 540, bottom: 420, width: 220, height: 120 });
+  ge.composer.getBoundingClientRect = () => ({ left: 320, top: 300, right: 540, bottom: 420, width: 220, height: 120 });
+  gemStyles.set(ge.composerCol, { display: 'block', maxWidth: '220px', paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', borderRightWidth: '0px', boxSizing: 'border-box' });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  gem.runtime.refresh();
+  await new Promise(resolve => setTimeout(resolve, 190));
+  assert.equal(ge.docEl.style.getPropertyValue('--op-composer-min-width'), '', 'Gemini never sets --op-composer-min-width');
+  gem.runtime.stop();
 });

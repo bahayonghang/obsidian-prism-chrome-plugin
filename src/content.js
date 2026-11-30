@@ -130,6 +130,8 @@
     'data-op-composer-disclaimer',
     'data-op-thread-spacer',
     'data-op-composer-surface',
+    'data-op-composer-drawer',
+    'data-op-composer-drawer-surface',
     'data-op-composer-compact',
     'data-op-composer-compact-grid',
     'data-op-composer-grid',
@@ -153,6 +155,7 @@
   const RUNTIME_ROOT_VARS = Object.freeze([
     '--op-reading-width',
     '--op-reading-shift',
+    '--op-composer-min-width',
     '--op-dock-clearance',
     '--op-scroller-fade-start',
     '--op-scroller-fade-end',
@@ -1544,6 +1547,9 @@
       }
       if (cfg.composerRestyle) {
         add(composer,'data-op-composer-surface');
+        const drawer = adapter.composerDrawer?.(composer) || null;
+        add(drawer?.container,'data-op-composer-drawer');
+        add(drawer?.surface,'data-op-composer-drawer-surface');
         // v0.3.1 #19 / v0.4.6 #59: host grid is rearranged by CSS only, never re-parented.
         // Dots single-line composers without Model Capsule stay compact single-line; standard composers use two-row.
         if (compactSingleLine) {
@@ -1730,6 +1736,35 @@
     }
     return true;
   }
+  let composerMinWidth='';
+  function syncComposerMinWidth(precomputedRect, precomputedComposer) {
+    const active = enabled && !stopped && host === 'chatgpt' && cfg.composerRestyle && Schema.resolvePalette(cfg) !== 'host';
+    const composer = active
+      ? (precomputedComposer !== undefined ? precomputedComposer : (adapter.composerSurface?.() || null))
+      : null;
+    const primaryRect = active && primarySurface?.isConnected
+      ? (precomputedRect || primarySurface.getBoundingClientRect())
+      : null;
+    const panel = active && primaryRect && primaryRect.width > 0 && typeof adapter.rightSidePanel === 'function'
+      ? adapter.rightSidePanel(primarySurface, lastMessageScroller, composer)
+      : null;
+    const panelRect = panel?.getBoundingClientRect?.() || null;
+    const minWidth = active && composer && typeof Adapters.computeComposerMinWidth === 'function'
+      ? Adapters.computeComposerMinWidth({
+          composer,
+          primary: primarySurface?.isConnected ? primarySurface : null,
+          primaryRect,
+          panelRect,
+          viewportWidth: document.documentElement?.clientWidth || global.innerWidth || 0
+        })
+      : null;
+    const next = minWidth !== null ? `${minWidth}px` : '';
+    if (next === composerMinWidth || !document.documentElement) return false;
+    composerMinWidth = next;
+    if (next) setRootVar('--op-composer-min-width', next);
+    else clearRootVar('--op-composer-min-width');
+    return true;
+  }
   /* Review fix P2: dock clearance. A composer dock that overlays the conversation scroller (Gemini's
    * absolute input container) rather than following the thread in flow (ChatGPT's sticky footer) covers the
    * last reply's action row once the two-row Composer Surface makes it taller. The overlaid scroller carries a
@@ -1798,7 +1833,19 @@
     const composer = precomputedComposer !== undefined ? precomputedComposer : (adapter.composerSurface?.() || null);
     const composerCard = adapter.composerCardSurface?.(composer) || composer;
     const composerVisible = composerCard && (typeof Adapters.isVisible !== 'function' || Adapters.isVisible(composerCard));
-    const composerRect = composerVisible ? composerCard.getBoundingClientRect() : null;
+    const rawComposerRect = composerVisible ? composerCard.getBoundingClientRect() : null;
+    const drawer = composer && typeof adapter.composerDrawer === 'function' ? adapter.composerDrawer(composer) : null;
+    const drawerNode = drawer?.surface || drawer?.container || null;
+    const drawerVisible = drawerNode && (typeof Adapters.isVisible !== 'function' || Adapters.isVisible(drawerNode));
+    const rawDrawerRect = drawerVisible ? drawerNode.getBoundingClientRect() : null;
+    let composerRect = rawComposerRect;
+    if (rawComposerRect && rawDrawerRect && rawDrawerRect.width > 0 && rawDrawerRect.height > 0) {
+      const left = Math.min(rawComposerRect.left, rawDrawerRect.left);
+      const top = Math.min(rawComposerRect.top, rawDrawerRect.top);
+      const right = Math.max(rawComposerRect.right, rawDrawerRect.right);
+      const bottom = Math.max(rawComposerRect.bottom, rawDrawerRect.bottom);
+      composerRect = { left, top, right, bottom, width: right - left, height: bottom - top };
+    }
     const railRect = rail && rail.isConnected ? rail.getBoundingClientRect() : null;
     const sidePanel = primarySurface?.isConnected ? (adapter.rightSidePanel?.(primarySurface, lastMessageScroller, composer) || null) : null;
     const sidePanelRect = sidePanel?.isConnected ? sidePanel.getBoundingClientRect() : null;
@@ -1851,7 +1898,10 @@
       const primaryRect = primarySurface?.isConnected && (includeReadingWidth || ambient)
         ? primarySurface.getBoundingClientRect()
         : null;
-      if (includeReadingWidth) syncReadingWidth(primaryRect);
+      if (includeReadingWidth) {
+        syncReadingWidth(primaryRect);
+        syncComposerMinWidth(primaryRect, composer);
+      }
       const clearance = readDockClearance();
       const fadeOverlap = readScrollerFade();
       const avoidance = readDockAvoidance(composer);
@@ -2013,7 +2063,7 @@
     if (lostOwnership()) return;
     disconnectRuntime();
     clearSurfaceMarks();
-    syncReadingWidth(); syncDockClearance(); syncScrollerFade();
+    syncReadingWidth(); syncComposerMinWidth(); syncDockClearance(); syncScrollerFade();
     clearRootVar('--op-dock-offset-x'); clearRootVar('--op-dock-offset-y');
     if (ownsRootAttr()) document.documentElement?.removeAttribute('data-op-instance');
     document.documentElement.removeAttribute('data-op-home');
@@ -2044,6 +2094,7 @@
         }
       }
       if (rootVarOriginals.has('--op-reading-width') || rootVarOriginals.has('--op-reading-shift')) readingWidth=null;
+      if (rootVarOriginals.has('--op-composer-min-width')) composerMinWidth=null;
       handoverPending=true;
     }
     observer=new MutationObserver(mutationsChanged);
