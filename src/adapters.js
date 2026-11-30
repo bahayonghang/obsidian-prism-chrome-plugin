@@ -23,7 +23,7 @@
       codeSurfaces: '[data-testid="code-block"], .code-block-wrapper, .code-shell',
       codeHeaders: '.code-header, .code-shell-header, [data-testid="code-block-header"]',
       codeWells: '',
-      modelTriggers: '[data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"], button[aria-label*="model" i], button[aria-label*="模型"]',
+      modelTriggers: '[data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"], button[data-selected-reasoning-effort], button[aria-label*="model" i], button[aria-label*="模型"]',
       modelLabels: '[data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"], .model-label',
       addTriggers: '[data-testid="composer-plus-btn"], button[aria-label*="Add files" i], button[aria-label*="Attach" i], button[aria-label*="上传"], button[aria-label*="添加"]',
       composerChips: '[data-testid="composer-mode-pill"], [data-testid="composer-chip"], [data-testid="composer-tool-chip"]',
@@ -608,6 +608,16 @@
     const ancestors = findBackdropAncestors(spec, composer);
     return [...ancestors].reverse().find(node => isThreadFooterLayer(spec, node, view) && inConversationScroller(node, view)) || null;
   }
+  const TRANSPARENT_COLOR_RE = /^(?:transparent|rgba?\(\s*0[\s,]+0[\s,]+0(?:\s*,\s*|\s*\/\s*)0(?:\.0+)?%?\s*\))$/i;
+  function isOpaqueBackgroundColor(bg) {
+    const value = String(bg || '').trim();
+    return Boolean(value && !TRANSPARENT_COLOR_RE.test(value));
+  }
+  function isOpaqueOrGradientPaint(style) {
+    if (!style) return false;
+    if (style.backgroundImage && style.backgroundImage !== 'none') return true;
+    return isOpaqueBackgroundColor(style.backgroundColor);
+  }
   function findComposerBackdrops(spec, composer) {
     if (!composer || isOwned(composer)) return [];
     const view = composer.ownerDocument?.defaultView;
@@ -683,12 +693,6 @@
     // Native fade siblings may sit above the shell, inside dock surfaces, or as adjacent wrappers
     // in outerDock.parentElement. Protected surfaces (composer/card/attachments/dialogs/menus) are never returned.
     const hasConversation = Boolean((composer.ownerDocument || global.document)?.querySelector?.(MESSAGE_AREAS));
-    const isOpaqueOrGradientPaint = style => {
-      if (!style) return false;
-      if (style.backgroundImage && style.backgroundImage !== 'none') return true;
-      const bg = String(style.backgroundColor || '').trim();
-      return Boolean(bg && !/^(?:transparent|rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\))$/i.test(bg));
-    };
     const paintsSelfOrPseudo = node => {
       const s = view.getComputedStyle(node);
       if (isOpaqueOrGradientPaint(s)) return true;
@@ -698,24 +702,27 @@
       }
       return false;
     };
+    const isOverlayFadeOrPaintedBand = (node, bounds, maxHeight, allowPassive) => {
+      if (!node?.matches?.('div,span') || isProtectedBackdrop(node) || !isEmptyFadeBox(node)) return false;
+      if (node.matches?.(INTERACTIVE_CONTROL_SELF) || isExcludedTrailingNode(node, composer) || hasExcludedInnerControl(node)) return false;
+      if (node.querySelector?.(MESSAGE_AREAS) || node.querySelector?.(OVERLAY_EXCLUDED)) return false;
+      if (spec.attachments && node.querySelector?.(spec.attachments)) return false;
+      const style = view.getComputedStyle(node);
+      if (!style || style.display === 'none' || !['absolute','fixed'].includes(style.position)) return false;
+      const passiveFade = allowPassive && (style.pointerEvents === 'none' || node.getAttribute('aria-hidden') === 'true');
+      const paintedBand = hasConversation && (node.getAttribute('data-op-composer-backdrop') === 'true' || paintsSelfOrPseudo(node));
+      if (!passiveFade && !paintedBand) return false;
+      const rect = node.getBoundingClientRect();
+      const bandHeightCap = paintedBand ? Math.min(maxHeight, Math.max(bounds.height + 80, 160)) : bounds.height + 80;
+      const horizontalFit = allowPassive || (rect.left >= bounds.left - 24 && rect.right <= bounds.right + 24);
+      return horizontalFit && rect.width >= bounds.width * .8 && rect.height > 0 && rect.height <= bandHeightCap &&
+        rect.right > bounds.left && rect.left < bounds.right && rect.bottom >= bounds.top - 80 && rect.top <= bounds.bottom + 1;
+    };
     for (const surface of [...surfaces]) {
       const bounds = surface.getBoundingClientRect();
       const maxHeight = Math.max(bounds.height + 160, viewportHeight * 0.48);
       for (const child of surface.children) {
-        if (!child.matches('div,span') || isProtectedBackdrop(child) || !isEmptyFadeBox(child)) continue;
-        if (child.querySelector?.(MESSAGE_AREAS) || child.querySelector?.(OVERLAY_EXCLUDED)) continue;
-        if (spec.attachments && child.querySelector?.(spec.attachments)) continue;
-        const style = view.getComputedStyle(child);
-        if (!style || style.display === 'none' || !['absolute','fixed'].includes(style.position)) continue;
-        const passiveFade = style.pointerEvents === 'none' || child.getAttribute('aria-hidden') === 'true';
-        const paintedBand = hasConversation && (child.getAttribute('data-op-composer-backdrop') === 'true' || paintsSelfOrPseudo(child));
-        if (!passiveFade && !paintedBand) continue;
-        const rect = child.getBoundingClientRect();
-        const bandHeightCap = paintedBand ? Math.min(maxHeight, Math.max(bounds.height + 80, 160)) : bounds.height + 80;
-        if (rect.width >= bounds.width * .8 && rect.height > 0 && rect.height <= bandHeightCap &&
-            rect.right > bounds.left && rect.left < bounds.right && rect.bottom >= bounds.top - 80 && rect.top <= bounds.bottom + 1) {
-          surfaces.push(child);
-        }
+        if (isOverlayFadeOrPaintedBand(child, bounds, maxHeight, true)) surfaces.push(child);
       }
       for (const fade of surface.querySelectorAll(FADE_LAYER_SELECTOR)) {
         if (isContainerFadeLayer(fade, maxHeight)) surfaces.push(fade);
@@ -724,11 +731,16 @@
     if (outerDock?.parentElement && !outerDock.parentElement.matches?.('body,html')) {
       const outerBounds = outerDock.getBoundingClientRect();
       const outerMaxHeight = Math.max(outerBounds.height + 160, viewportHeight * 0.48);
+      const allowOuterPaintedBand = !outerDock.parentElement.matches?.('main,[role="main"],chat-window');
       for (const sib of [...(outerDock.parentElement.children || [])]) {
         if (sib === outerDock || isProtectedBackdrop(sib) || sib.contains?.(composer)) continue;
         if (isScrollContainer(sib, view)) continue;
         if (sib.querySelector?.(MESSAGE_AREAS) || sib.querySelector?.(OVERLAY_EXCLUDED)) continue;
-        if (isContainerFadeLayer(sib, outerMaxHeight) || isAdjacentDisclaimerShell(sib, outerMaxHeight)) {
+        if (
+          (allowOuterPaintedBand && isOverlayFadeOrPaintedBand(sib, outerBounds, outerMaxHeight, false)) ||
+          isContainerFadeLayer(sib, outerMaxHeight) ||
+          isAdjacentDisclaimerShell(sib, outerMaxHeight)
+        ) {
           surfaces.push(sib);
         } else if (sib.querySelectorAll) {
           for (const fade of sib.querySelectorAll(FADE_LAYER_SELECTOR)) {
@@ -1464,41 +1476,66 @@
     if (!composer) return null;
     return (spec?.composerCard && composer.closest?.(spec.composerCard)) || composer;
   }
+  const CANVAS_SHELL_STOP = 'main,[role="main"],body,html,aside,[role="complementary"],nav,[role="navigation"],dialog,[role="dialog"],[aria-modal="true"]';
+  const CANVAS_SHELL_PROTECTED = 'form,button,[role="button"],a[href],input,textarea,select';
+  const SIDE_PANEL_NAV_EXCLUDED = 'nav,[role="navigation"],#stage-slideover-sidebar,#app-rail,[data-testid="sidebar"],[data-testid="app-rail"],[data-op-sidebar-surface="true"]';
   function isCompactSingleLineComposer(spec, composer, grid, modelTrigger) {
     if (!spec?.compactSingleLineComposer || !composer || !grid?.element || isOwned(composer)) return false;
     if (modelTrigger && (composer === modelTrigger || composer.contains?.(modelTrigger))) return false;
-    if (composer.querySelector?.('button[data-selected-reasoning-effort],[data-testid="model-switcher-dropdown-button"],[data-testid="composer-model-switcher"]')) return false;
+    if (findModelTrigger(spec, composer)) return false;
     const addTrigger = findComposerAddTrigger(spec, composer);
     if (findComposerChips(spec, composer, addTrigger, modelTrigger).length) return false;
     const trailing = grid.trailing || grid.slots?.trailing || null;
     return Boolean(addTrigger && trailing && hasOtherVisibleControl(trailing, null));
   }
-  const isOpaqueCanvasBg = bg => {
-    const value = String(bg || '').trim();
-    return Boolean(value && !/^(?:transparent|rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\))$/i.test(value));
-  };
   function findCanvasShells(spec, primary, scroller, composer) {
-    if (!spec?.canvasShellWalk || !primary || !scroller || isOwned(primary) || isOwned(scroller)) return [];
-    if (scroller === primary || !primary.contains?.(scroller)) return [];
-    const doc = scroller.ownerDocument || primary.ownerDocument || global.document;
-    if (doc && [doc.scrollingElement, doc.documentElement, doc.body].includes(scroller)) return [];
+    if (!spec?.canvasShellWalk || !primary || isOwned(primary)) return [];
+    const doc = scroller?.ownerDocument || composer?.ownerDocument || primary.ownerDocument || global.document;
     const view = doc?.defaultView || global;
     if (!view?.getComputedStyle) return [];
-    const sRect = normalizeBox(scroller.getBoundingClientRect?.());
-    if (!sRect) return [];
+    const rootScrollers = doc ? [doc.scrollingElement, doc.documentElement, doc.body] : [];
+    const hasScroller = Boolean(
+      scroller && !isOwned(scroller) && scroller !== primary &&
+      !rootScrollers.includes(scroller) && primary.contains?.(scroller)
+    );
+    const hasComposer = Boolean(
+      composer && !isOwned(composer) && composer !== primary && primary.contains?.(composer)
+    );
+    if (!hasScroller && !hasComposer) return [];
+    const primaryRect = normalizeBox(primary.getBoundingClientRect?.());
+    const scrollerRect = hasScroller ? normalizeBox(scroller.getBoundingClientRect?.()) : null;
+    const composerRect = hasComposer ? normalizeBox(composer.getBoundingClientRect?.()) : null;
+    if (hasScroller && !scrollerRect) return [];
+    if (!hasScroller && !primaryRect) return [];
     const composerCard = findComposerCard(spec, composer);
     const shells = [];
-    for (let node = scroller.parentElement, depth = 0; node && node !== primary && depth < 10; node = node.parentElement, depth++) {
-      if (node.matches?.('main,[role="main"],body,html,aside,[role="complementary"],nav,[role="navigation"],dialog,[role="dialog"],[aria-modal="true"]')) break;
-      if (isOwned(node) || node === composer || node === composerCard || node.matches?.(OVERLAY_EXCLUDED)) continue;
-      if (node.querySelector?.('aside,[role="complementary"]')) break;
+    const startNode = hasScroller ? scroller : composer.parentElement;
+    // Zero-box `display: contents` wrappers do not consume the layout depth budget.
+    for (let node = startNode, depth = 0, steps = 0; node && node !== primary && depth < 14 && steps < 48; node = node.parentElement, steps++) {
+      if (node.matches?.(CANVAS_SHELL_STOP)) break;
+      if (isOwned(node) || node === composer || node === composerCard ||
+          (composerCard && composerCard.contains?.(node)) ||
+          node.matches?.(OVERLAY_EXCLUDED) || node.matches?.(CANVAS_SHELL_PROTECTED) ||
+          (spec.attachments && (node.matches?.(spec.attachments) || node.closest?.(spec.attachments)))) {
+        continue;
+      }
+      if (node !== scroller && node.querySelector?.('aside,[role="complementary"]')) break;
       const cs = getStyle(node, view);
       if (!cs || cs.display === 'none' || cs.display === 'contents') continue;
+      depth++;
       const alreadyMarked = node.getAttribute?.('data-op-canvas-shell') === 'true';
-      if (!alreadyMarked && !isOpaqueCanvasBg(cs.backgroundColor)) continue;
+      if (!alreadyMarked && !isOpaqueBackgroundColor(cs.backgroundColor)) continue;
       const r = normalizeBox(node.getBoundingClientRect?.());
       if (!r) continue;
-      if (r.width >= sRect.width * 0.8 && r.height >= sRect.height * 0.8) shells.push(node);
+      if (hasScroller) {
+        if (r.width >= scrollerRect.width * 0.8 && r.height >= scrollerRect.height * 0.8) shells.push(node);
+      } else {
+        const minHeight = primaryRect.height * 0.6;
+        const minWidth = Math.max(composerRect ? composerRect.width : 0, 180);
+        if (r.height >= minHeight && r.width >= minWidth && (r.width >= primaryRect.width * 0.5 || r.width >= primaryRect.width - 420)) {
+          shells.push(node);
+        }
+      }
     }
     return shells;
   }
@@ -1508,22 +1545,28 @@
     if (!view?.getComputedStyle) return null;
     const mainRect = normalizeBox(primary.getBoundingClientRect?.());
     if (!mainRect) return null;
-    for (const candidate of primary.querySelectorAll('aside, [role="complementary"]')) {
-      if (!candidate || isOwned(candidate)) continue;
-      if (candidate.closest?.(OVERLAY_EXCLUDED)) continue;
-      if (composer && (candidate === composer || candidate.contains?.(composer))) continue;
-      if (scroller && (candidate === scroller || candidate.contains?.(scroller))) continue;
-      if (!isVisible(candidate)) continue;
+    const isQualifyingRightPanel = (candidate, isSibling) => {
+      if (!candidate || candidate === primary || isOwned(candidate) || candidate.contains?.(primary)) return false;
+      if (candidate.closest?.(OVERLAY_EXCLUDED) || candidate.matches?.(SIDE_PANEL_NAV_EXCLUDED)) return false;
+      if (composer && (candidate === composer || candidate.contains?.(composer))) return false;
+      if (scroller && (candidate === scroller || candidate.contains?.(scroller))) return false;
+      if (!isVisible(candidate)) return false;
       const r = normalizeBox(candidate.getBoundingClientRect?.());
-      if (!r) continue;
-      if (
-        r.width >= 120 &&
-        r.height >= mainRect.height * 0.5 &&
-        r.left > mainRect.left + 40 &&
-        r.right >= mainRect.right - 48 &&
-        (r.left + r.right) / 2 >= mainRect.left + mainRect.width * 0.5
-      ) {
-        return candidate;
+      if (!r) return false;
+      if (r.width < 120 || r.height < mainRect.height * 0.5) return false;
+      if (r.left <= mainRect.left + 40 || r.right < mainRect.right - 48) return false;
+      if ((r.left + r.right) / 2 < mainRect.left + mainRect.width * 0.5) return false;
+      if (isSibling && r.left > mainRect.right + 48) return false;
+      return true;
+    };
+    for (const candidate of primary.querySelectorAll('aside, [role="complementary"]')) {
+      if (isQualifyingRightPanel(candidate, false)) return candidate;
+    }
+    const parent = primary.parentElement;
+    if (parent && !isOwned(parent)) {
+      for (const sib of parent.children || []) {
+        if (!sib?.matches?.('aside[role="complementary"], [role="complementary"]')) continue;
+        if (isQualifyingRightPanel(sib, true)) return sib;
       }
     }
     return null;
@@ -1883,6 +1926,36 @@
     const gap = (mainWidth - width) / 2;
     const shift = Math.min(0, Math.max(L.leftEdge - gap, gap - rightReserve));
     return { width: round(width), shift: round(shift) || 0 };
+  }
+  function computeReadingWidthMetrics({ nativeWidth, preset, primaryRect, panelRect = null, scrollerRect = null, viewportWidth = 0 } = {}) {
+    const mainWidth = Number(primaryRect?.width) || 0;
+    if (!(mainWidth > 0)) return null;
+    const primaryLeft = Number.isFinite(Number(primaryRect?.left)) ? Number(primaryRect.left) : 0;
+    const primaryRight = Number.isFinite(Number(primaryRect?.right)) ? Number(primaryRect.right) : primaryLeft + mainWidth;
+    let availableWidth = mainWidth;
+    let rightReserve;
+    let extraShift = 0;
+    if (panelRect && Number(panelRect.width) > 0 && Number.isFinite(Number(panelRect.left))) {
+      const panelLeft = Number(panelRect.left);
+      const panelWidth = Number(panelRect.width);
+      const panelInset = Math.max(0, primaryRight - panelLeft);
+      if (panelInset > 0 && panelLeft > primaryLeft) {
+        const scrollerWidth = Number(scrollerRect?.width) || 0;
+        const scrollerRight = Number(scrollerRect?.right);
+        const panelShrinksPane = Boolean(scrollerWidth > 0 && Number.isFinite(scrollerRight) && scrollerRight <= panelLeft + 2);
+        availableWidth = panelShrinksPane ? scrollerWidth : Math.max(0, mainWidth - panelInset);
+        rightReserve = Math.max(READING_LAYOUT.leftEdge, READING_LAYOUT.railReserve - panelInset);
+        if (!panelShrinksPane) extraShift = -panelInset / 2;
+      } else if (panelInset === 0 && panelLeft >= primaryRight - 2) {
+        rightReserve = Math.max(READING_LAYOUT.leftEdge, READING_LAYOUT.railReserve - panelWidth);
+      }
+    }
+    const rawTarget = availableWidth > 0
+      ? contentWidthTarget(nativeWidth, preset, availableWidth, viewportWidth, rightReserve !== undefined ? { rightReserve } : undefined)
+      : null;
+    if (!rawTarget) return null;
+    if (!extraShift) return rawTarget;
+    return { width: rawTarget.width, shift: Math.round((rawTarget.shift + extraShift) * 100) / 100 || 0 };
   }
   function normalizeBox(rect) {
     if (!rect) return null;
@@ -2248,6 +2321,6 @@
     });
   }
   global.ObsidianPrismAdapters = Object.freeze({
-    forHost, contentWidthTarget, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
+    forHost, contentWidthTarget, computeReadingWidthMetrics, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
   });
 })(globalThis);

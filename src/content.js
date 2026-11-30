@@ -1701,30 +1701,23 @@
     const primaryRect = enabled && primarySurface?.isConnected
       ? (precomputedRect || primarySurface.getBoundingClientRect())
       : null;
-    const mainWidth = primaryRect ? primaryRect.width : 0;
-    let availableWidth = mainWidth;
-    let rightReserve;
-    let extraShift = 0;
-    if (mainWidth > 0 && typeof adapter.rightSidePanel === 'function') {
-      const panel = adapter.rightSidePanel(primarySurface, lastMessageScroller, null);
-      const panelRect = panel?.getBoundingClientRect?.();
-      if (panelRect && panelRect.width > 0) {
-        const panelInset = Math.max(0, primaryRect.right - panelRect.left);
-        if (panelInset > 0) {
-          const scrollerRect = lastMessageScroller?.isConnected ? lastMessageScroller.getBoundingClientRect?.() : null;
-          const panelShrinksPane = Boolean(scrollerRect && scrollerRect.width > 0 && scrollerRect.right <= panelRect.left + 2);
-          availableWidth = panelShrinksPane ? scrollerRect.width : Math.max(0, mainWidth - panelInset);
-          rightReserve = Math.max(20, 56 - panelInset);
-          if (!panelShrinksPane) extraShift = -panelInset / 2;
-        }
-      }
-    }
-    const rawTarget = availableWidth > 0
-      ? Adapters.contentWidthTarget(adapter.contentWidth?.native, cfg.contentWidth, availableWidth, global.innerWidth || 0, rightReserve !== undefined ? { rightReserve } : undefined)
+    const panel = primaryRect && primaryRect.width > 0 && typeof adapter.rightSidePanel === 'function'
+      ? adapter.rightSidePanel(primarySurface, lastMessageScroller, null)
       : null;
-    const target = rawTarget && extraShift
-      ? { width: rawTarget.width, shift: Math.round((rawTarget.shift + extraShift) * 100) / 100 || 0 }
-      : rawTarget;
+    const panelRect = panel?.getBoundingClientRect?.() || null;
+    const scrollerRect = panelRect && lastMessageScroller?.isConnected
+      ? lastMessageScroller.getBoundingClientRect?.() || null
+      : null;
+    const target = primaryRect
+      ? Adapters.computeReadingWidthMetrics({
+          nativeWidth: adapter.contentWidth?.native,
+          preset: cfg.contentWidth,
+          primaryRect,
+          panelRect,
+          scrollerRect,
+          viewportWidth: global.innerWidth || 0
+        })
+      : null;
     const next=target ? `${target.width}px ${target.shift}px` : '';
     if (next===readingWidth || !document.documentElement) return false;
     readingWidth=next;

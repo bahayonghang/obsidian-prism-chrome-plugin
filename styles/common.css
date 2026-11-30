@@ -1123,9 +1123,15 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   margin-bottom: 0 !important;
   min-height: 0 !important;
 }
-html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"]:has(> [data-op-composer-attachment="true"], > :has([data-op-composer-attachment="true"])) {
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"]:has([data-op-composer-attachment="true"]) {
   grid-template-areas: "header header header" "leading primary trailing" !important;
   row-gap: 6px !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-attachment="true"],
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > :has([data-op-composer-attachment="true"]):not([data-op-composer-leading="true"], [data-op-composer-primary="true"], [data-op-composer-trailing="true"]):not(:has(textarea, [contenteditable="true"], .ql-editor)) {
+  grid-area: header !important;
+  grid-column: 1 / -1 !important;
+  min-width: 0 !important;
 }
 html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-leading="true"] {
   grid-area: leading !important;

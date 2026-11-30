@@ -2543,3 +2543,272 @@ test('v0.4.6 #59: Dots adapter detects compact single-line composer (no Model Ca
     assert.ok(dockTop >= 7.5 && dockBottom <= 892.5, `${scenario.name}: dock stays inside viewport vertically`);
   }
 });
+
+test('v0.4.6 review: button[data-selected-reasoning-effort] without data-testid/aria-label feeds modelTriggers, activeModelLabel, and disables compact single-line mode', () => {
+  const A = adapters();
+  const { doc, body, el } = makeDoc('chatgpt');
+
+  const composer = el('div', { 'data-composer-layout': 'single-line' });
+  const grid = el('div', { class: 'composerGrid' }, { style: { display: 'grid', visibility: 'visible', opacity: '1' } });
+  const leading = el('div', { class: 'composer-leading' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'leading', gridColumnStart: 'leading' } });
+  leading.append(el('button', { type: 'button', 'aria-label': 'Add files and more' }));
+  const primarySlot = el('div', { class: 'composer-primary' }, { style: { display: 'block', visibility: 'visible', opacity: '1', gridRowStart: 'primary', gridColumnStart: 'primary' } });
+  primarySlot.append(el('div', { id: 'prompt-textarea', contenteditable: 'true', role: 'textbox' }));
+  const trailing = el('div', { class: 'composer-trailing' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'trailing', gridColumnStart: 'trailing' } });
+
+  // Work trigger with ONLY data-selected-reasoning-effort (no data-testid, no aria-label*="model")
+  const workBtn = el('button', { type: 'button', 'data-selected-reasoning-effort': 'high' });
+  const wrap = el('span');
+  const lbl = el('span', { 'data-model-selector-label': 'true' }, { textContent: 'GPT-6.2 Sol' });
+  const vp = el('span');
+  const hiddenSlot = el('span', { 'data-reasoning-effort': 'medium', 'aria-hidden': 'true' }, {
+    textContent: 'Medium',
+    style: { display: 'inline-flex', visibility: 'visible', opacity: '0' }
+  });
+  const activeSlot = el('span', { 'data-reasoning-effort': 'high' }, {
+    textContent: 'High',
+    style: { display: 'inline-flex', visibility: 'visible', opacity: '1' }
+  });
+  vp.append(hiddenSlot, activeSlot);
+  wrap.append(lbl, vp);
+  workBtn.append(wrap);
+  trailing.append(workBtn, el('button', { type: 'button', 'data-testid': 'send-button', 'aria-label': 'Send prompt' }));
+  grid.append(leading, primarySlot, trailing);
+  composer.append(grid);
+  body.append(composer);
+
+  const ad = A.forHost('chatgpt', doc);
+  assert.equal(ad.modelSelectorTrigger(), workBtn, 'HOSTS.chatgpt.modelTriggers matches button[data-selected-reasoning-effort]');
+  assert.equal(ad.activeModelLabel(), 'GPT-6.2 Sol High', 'reads clean active label from Work trigger without data-testid/aria-label');
+  assert.equal(ad.isCompactSingleLineComposer(composer, ad.composerGrid(composer), null), false, 'reuses spec.modelTriggers so Work composer never collapses to compact single-line');
+});
+
+test('v0.4.6 review: computeReadingWidthMetrics handles no panel, shrinking/overlaying inside-main panels, sibling right panels, and ignores left panels', () => {
+  const A = adapters();
+  const plain = v => (v ? JSON.parse(JSON.stringify(v)) : v);
+
+  // Standard preset and empty primary return null; minimal mock primary matches contentWidthTarget.
+  assert.equal(A.computeReadingWidthMetrics({ nativeWidth: 768, preset: 'standard', primaryRect: { width: 1280 }, viewportWidth: 1540 }), null);
+  assert.equal(A.computeReadingWidthMetrics({ nativeWidth: 768, preset: 'full', primaryRect: { width: 0 }, viewportWidth: 1540 }), null);
+  assert.deepEqual(
+    plain(A.computeReadingWidthMetrics({ nativeWidth: 768, preset: 'full', primaryRect: { width: 1280 }, viewportWidth: 1540 })),
+    plain(A.contentWidthTarget(768, 'full', 1280, 1540))
+  );
+
+  // Inside-main flex-shrinking right panel (scroller already narrowed to 920px): symmetric 20px reserve, zero extra shift.
+  assert.deepEqual(
+    plain(A.computeReadingWidthMetrics({
+      nativeWidth: 768,
+      preset: 'full',
+      primaryRect: { left: 260, right: 1540, width: 1280, height: 900 },
+      panelRect: { left: 1180, right: 1540, width: 360, height: 848 },
+      scrollerRect: { left: 260, right: 1180, width: 920, height: 848 },
+      viewportWidth: 1540
+    })),
+    { width: 880, shift: 0 }
+  );
+
+  // Inside-main overlaying right panel (scroller still full 1280px): narrows width and shifts left by -panelInset / 2.
+  assert.deepEqual(
+    plain(A.computeReadingWidthMetrics({
+      nativeWidth: 768,
+      preset: 'full',
+      primaryRect: { left: 260, right: 1540, width: 1280, height: 900 },
+      panelRect: { left: 1180, right: 1540, width: 360, height: 848 },
+      scrollerRect: { left: 260, right: 1540, width: 1280, height: 848 },
+      viewportWidth: 1540
+    })),
+    { width: 880, shift: -180 }
+  );
+
+  // Sibling right panel outside <main> (main already 920px wide, panel flush at right edge 1180..1540): drops rail reserve to 20px, zero shift.
+  assert.deepEqual(
+    plain(A.computeReadingWidthMetrics({
+      nativeWidth: 768,
+      preset: 'full',
+      primaryRect: { left: 260, right: 1180, width: 920, height: 900 },
+      panelRect: { left: 1180, right: 1540, width: 360, height: 848 },
+      viewportWidth: 1540
+    })),
+    { width: 880, shift: 0 }
+  );
+
+  // Left navigation panel must never alter reading width or shift.
+  assert.deepEqual(
+    plain(A.computeReadingWidthMetrics({
+      nativeWidth: 768,
+      preset: 'full',
+      primaryRect: { left: 260, right: 1540, width: 1280, height: 900 },
+      panelRect: { left: 0, right: 260, width: 260, height: 900 },
+      viewportWidth: 1540
+    })),
+    plain(A.contentWidthTarget(768, 'full', 1280, 1540))
+  );
+});
+
+test('v0.4.6 review: findCanvasShells skips display:contents depth cap, clears Home State shells & opaque scroller, and protects controls/Gemini', () => {
+  const A = adapters();
+  const { doc, body, el } = makeDoc('chatgpt');
+  const main = el('main', { id: 'main' }, { rect: { left: 260, top: 0, right: 1540, bottom: 900, width: 1280, height: 900 } });
+  const shell1 = el('div', { class: 'shell-1' }, {
+    rect: { left: 260, top: 52, right: 1540, bottom: 900, width: 1280, height: 848 },
+    style: { display: 'flex', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(24, 24, 24)' }
+  });
+  const shell2 = el('div', { class: 'shell-2' }, {
+    rect: { left: 260, top: 52, right: 1540, bottom: 900, width: 1280, height: 848 },
+    style: { display: 'flex', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(29, 29, 29)' }
+  });
+  const shell3 = el('div', { class: 'shell-3' }, {
+    rect: { left: 260, top: 52, right: 1540, bottom: 900, width: 1280, height: 848 },
+    style: { display: 'flex', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(33, 33, 33)' }
+  });
+  // Chain 12 display:contents wrappers between shell3 and scroller/footer.
+  let chain = shell3;
+  for (let i = 0; i < 12; i++) {
+    const dc = el('div', { class: `dc-${i}` }, {
+      rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+      style: { display: 'contents', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(10, 10, 10)' }
+    });
+    chain.append(dc);
+    chain = dc;
+  }
+  const scroller = el('div', { 'data-prism-test-scroller': '' }, {
+    rect: { left: 260, top: 52, right: 1540, bottom: 900, width: 1280, height: 848 },
+    style: { display: 'flex', flexDirection: 'column', overflowY: 'auto', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(26, 26, 26)' }
+  });
+  const footer = el('div', { class: 'dots-footer-container' }, {
+    rect: { left: 260, top: 841, right: 1540, bottom: 900, width: 1280, height: 59 },
+    style: { display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(20, 20, 20)' }
+  });
+  const form = el('form', { 'data-chatgpt-composer': '' }, {
+    rect: { left: 516, top: 841, right: 1284, bottom: 883, width: 768, height: 42 },
+    style: { display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(48, 48, 48)' }
+  });
+  const composer = el('div', { 'data-composer-layout': 'single-line' }, {
+    rect: { left: 516, top: 841, right: 1284, bottom: 883, width: 768, height: 42 },
+    style: { display: 'block', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(48, 48, 48)' }
+  });
+  form.append(composer);
+  footer.append(form);
+  chain.append(scroller, footer);
+  shell2.append(shell3);
+  shell1.append(shell2);
+  main.append(shell1);
+  body.append(main);
+
+  const ad = A.forHost('chatgpt', doc);
+  // Active thread with 12 display:contents wrappers + opaque solid scroller.
+  const activeShells = [...ad.canvasShellSurfaces(main, scroller, composer)];
+  assert.deepEqual(activeShells, [scroller, shell3, shell2, shell1], 'display:contents wrappers do not consume depth cap and opaque scroller is included');
+  // Idempotent rescan after clearing backgrounds.
+  for (const node of activeShells) { node.setAttribute('data-op-canvas-shell', 'true'); node.style.backgroundColor = 'rgba(0, 0, 0, 0)'; }
+  assert.deepEqual([...ad.canvasShellSurfaces(main, scroller, composer)], [scroller, shell3, shell2, shell1], 'keeps cleared scroller and shells stably marked');
+
+  // Home State (scroller === null): starts from composer, skips display:contents, skips short footer/form/composer, finds all 3 full-height canvas shells.
+  for (const node of [shell3, shell2, shell1]) { node.removeAttribute('data-op-canvas-shell'); node.style.backgroundColor = 'rgb(28, 28, 28)'; }
+  const homeShells = [...ad.canvasShellSurfaces(main, null, composer)];
+  assert.deepEqual(homeShells, [shell3, shell2, shell1], 'Home State (null scroller) clears all 3 opaque canvas shells while protecting footer/form/composer');
+  assert.equal(homeShells.includes(main), false);
+  assert.equal(homeShells.includes(footer), false);
+  assert.equal(homeShells.includes(form), false);
+  assert.equal(homeShells.includes(composer), false);
+
+  // Gemini never walks canvas shells.
+  assert.deepEqual([...A.forHost('gemini', doc).canvasShellSurfaces(main, scroller, composer)], [], 'Gemini canvasShellWalk remains disabled');
+});
+
+test('v0.4.6 review: findRightSidePanel finds sibling aside[role="complementary"] outside <main> while excluding left navigation sidebars', () => {
+  const A = adapters();
+  const { doc, body, el } = makeDoc('chatgpt');
+  const page = el('div', { class: 'page' }, { rect: { left: 0, top: 0, right: 1540, bottom: 900, width: 1540, height: 900 } });
+  const leftNav = el('aside', { id: 'stage-slideover-sidebar', role: 'complementary', 'aria-label': 'Navigation' }, {
+    rect: { left: 0, top: 0, right: 260, bottom: 900, width: 260, height: 900 },
+    style: { display: 'flex', visibility: 'visible', opacity: '1' }
+  });
+  const main = el('main', { id: 'main' }, { rect: { left: 260, top: 0, right: 1180, bottom: 900, width: 920, height: 900 } });
+  const rightSibling = el('aside', { role: 'complementary', 'aria-label': 'Profile panel' }, {
+    rect: { left: 1180, top: 52, right: 1540, bottom: 900, width: 360, height: 848 },
+    style: { display: 'flex', visibility: 'visible', opacity: '1' }
+  });
+  page.append(leftNav, main, rightSibling);
+  body.append(page);
+
+  const ad = A.forHost('chatgpt', doc);
+  assert.equal(ad.rightSidePanel(main, null, null), rightSibling, 'detects right-edge sibling aside[role="complementary"] outside <main>');
+
+  // Hide rightSibling -> left navigation aside[role="complementary"] must NEVER match.
+  rightSibling.style.display = 'none';
+  assert.equal(ad.rightSidePanel(main, null, null), null, 'strictly excludes left navigation sidebar even with role="complementary"');
+
+  // Inside-main panel takes precedence over sibling when both exist.
+  rightSibling.style.display = 'flex';
+  const insidePanel = el('aside', { role: 'complementary', 'aria-label': 'Inner panel' }, {
+    rect: { left: 820, top: 52, right: 1180, bottom: 900, width: 360, height: 848 },
+    style: { display: 'flex', visibility: 'visible', opacity: '1' }
+  });
+  main.append(insidePanel);
+  assert.equal(ad.rightSidePanel(main, null, null), insidePanel, 'prefers qualifying panel inside <main> before sibling fallback');
+});
+
+test('v0.4.6 review: findComposerBackdrops clears painted 78px sibling band in outerDock.parentElement in active conversations while protecting Home State and controls', () => {
+  const A = adapters();
+  const buildOuterBand = ({ withTurn = true } = {}) => {
+    const { doc, body, el } = makeDoc('chatgpt');
+    const main = el('main', { id: 'main' }, { rect: { left: 260, top: 0, right: 1540, bottom: 900, width: 1280, height: 900 } });
+    const shell = el('div', { class: 'dots-canvas-shell' }, { rect: { left: 260, top: 52, right: 1540, bottom: 900, width: 1280, height: 848 } });
+    const scroller = el('div', { 'data-prism-test-scroller': '' }, {
+      rect: { left: 260, top: 52, right: 1540, bottom: 900, width: 1280, height: 848 },
+      style: { display: 'flex', flexDirection: 'column', overflowY: 'auto', visibility: 'visible', opacity: '1' }
+    });
+    if (withTurn) {
+      const turn = el('div', { 'data-turn-key': 't-1' });
+      turn.append(el('div', { 'data-markdown-text-style': 'assistant-message' }, { textContent: 'Reply' }));
+      scroller.append(turn);
+    }
+    const outerBand = el('div', { class: 'dots-outer-gradient-band' }, {
+      rect: { left: 260, top: 822, right: 1540, bottom: 900, width: 1280, height: 78 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', pointerEvents: 'auto', backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'linear-gradient(to bottom, transparent, rgb(14, 14, 14))' }
+    });
+    const relativePainted = el('div', { class: 'dots-relative-bar' }, {
+      rect: { left: 260, top: 822, right: 1540, bottom: 900, width: 1280, height: 78 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'relative', backgroundColor: 'rgb(20, 20, 20)' }
+    });
+    const controlBox = el('div', { class: 'dots-control-overlay' }, {
+      rect: { left: 260, top: 822, right: 1540, bottom: 900, width: 1280, height: 78 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', backgroundColor: 'rgb(20, 20, 20)' }
+    });
+    controlBox.append(el('button', { type: 'button' }, { textContent: 'Scroll down' }));
+    const narrowOverlay = el('div', { class: 'dots-narrow-badge' }, {
+      rect: { left: 1300, top: 822, right: 1500, bottom: 890, width: 200, height: 68 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', backgroundColor: 'rgb(20, 20, 20)' }
+    });
+    const footer = el('div', { class: 'dots-footer-container' }, {
+      rect: { left: 260, top: 841, right: 1540, bottom: 900, width: 1280, height: 59 },
+      style: { display: 'block', visibility: 'visible', opacity: '1', position: 'absolute', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    });
+    const form = el('form', { 'data-chatgpt-composer': '' }, { rect: { left: 516, top: 841, right: 1284, bottom: 883, width: 768, height: 42 } });
+    const composer = el('div', { 'data-composer-layout': 'single-line' }, { rect: { left: 516, top: 841, right: 1284, bottom: 883, width: 768, height: 42 } });
+    form.append(composer);
+    footer.append(form);
+    shell.append(scroller, outerBand, relativePainted, controlBox, narrowOverlay, footer);
+    main.append(shell);
+    body.append(main);
+    return { doc, outerBand, relativePainted, controlBox, narrowOverlay, composer };
+  };
+
+  const active = buildOuterBand({ withTurn: true });
+  const ad = A.forHost('chatgpt', active.doc);
+  const found = ad.composerBackdropSurfaces(active.composer);
+  assert.equal(found.includes(active.outerBand), true, 'collects full-width absolute painted band in outerDock.parentElement');
+  assert.equal(found.includes(active.relativePainted), false, 'skips non-absolute/fixed sibling even when painted');
+  assert.equal(found.includes(active.controlBox), false, 'protects sibling containing interactive controls');
+  assert.equal(found.includes(active.narrowOverlay), false, 'skips narrow overlays (< 80% dock width)');
+  // Idempotency after CSS clears band paint.
+  active.outerBand.setAttribute('data-op-composer-backdrop', 'true');
+  active.outerBand.style.backgroundImage = 'none';
+  assert.equal(ad.composerBackdropSurfaces(active.composer).includes(active.outerBand), true, 'keeps cleared outerDock sibling band stably marked');
+
+  // Home State never clears outerDock sibling painted band.
+  const home = buildOuterBand({ withTurn: false });
+  assert.equal(A.forHost('chatgpt', home.doc).composerBackdropSurfaces(home.composer).includes(home.outerBand), false, 'Home State skips outerDock.parentElement painted band');
+});

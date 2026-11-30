@@ -1704,6 +1704,95 @@ async function checkChatGPTDotsComposer(suite) {
           if (engine === 'chromium' && artifacts) {
             await page.locator(CARD.chatgpt).screenshot({ path: path.join(artifacts, `${engine}-chatgpt-dots-composer.png`), caret: 'initial' });
           }
+
+          // Pasted attachment inside Dots compact grid (both named-area and unnamed grids) must span full width above the 3-column single-line row without reparenting.
+          for (const unnamedGrid of [false, true]) {
+            const attLabel = `${label} pasted-attachment (${unnamedGrid ? 'unnamed-grid' : 'named-grid'})`;
+            await page.evaluate(({ cardSel, gridSel, unnamed }) => {
+              const card = document.querySelector(cardSel);
+              const grid = card.querySelector(gridSel);
+              if (unnamed) {
+                const st = document.createElement('style');
+                st.id = 'dots-unnamed-grid-override';
+                st.textContent = '.dots-footer-container [class*="composerGrid"]{grid-template-areas:none !important}.dots-footer-container .composer-leading,.dots-footer-container .composer-primary,.dots-footer-container .composer-trailing{grid-area:auto !important}';
+                document.head.append(st);
+              }
+              const row = document.createElement('div');
+              row.id = 'dots-pasted-attachments';
+              row.style.cssText = 'display:flex;gap:8px;padding:2px 0';
+              const tile = document.createElement('div');
+              tile.className = 'file-tile_p4wt';
+              tile.setAttribute('data-testid', 'file-attachment');
+              tile.innerHTML = '<span>synthetic-architecture-diagram-v046.png</span><button type="button" aria-label="Remove file">×</button>';
+              row.append(tile);
+              grid.prepend(row);
+              window.__dotsGridChildrenBefore = [...grid.children];
+              window.ObsidianPrismRuntime?.refresh?.();
+            }, { cardSel: CARD.chatgpt, gridSel: s.composerGrid, unnamed: unnamedGrid });
+            await page.waitForFunction(unnamed => {
+              const tile = document.querySelector('#dots-pasted-attachments [data-testid="file-attachment"]');
+              const primaryOk = !unnamed || Boolean(document.querySelector('[data-op-composer-compact-grid="true"] > [data-op-composer-primary="true"]'));
+              return tile?.getAttribute('data-op-composer-attachment') === 'true' && primaryOk;
+            }, unnamedGrid);
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+            const attState = await page.locator(CARD.chatgpt).evaluate((card, sels) => {
+              const grid = card.querySelector(sels.composerGrid);
+              const row = grid.querySelector('#dots-pasted-attachments');
+              const tile = row.querySelector('[data-testid="file-attachment"]');
+              const add = card.querySelector(sels.add);
+              const editor = card.querySelector(sels.editor);
+              const dictate = card.querySelector(sels.dictate);
+              const send = card.querySelector(sels.send);
+              const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, centerY: r.top + r.height / 2 }; };
+              const nowChildren = [...grid.children];
+              const sameOrder = nowChildren.length === window.__dotsGridChildrenBefore.length &&
+                nowChildren.every((el, idx) => el === window.__dotsGridChildrenBefore[idx] && el.parentElement === grid);
+              return {
+                compactAttr: card.getAttribute('data-op-composer-compact'),
+                compactGridAttr: grid.getAttribute('data-op-composer-compact-grid'),
+                twoRowGridAttr: grid.getAttribute('data-op-composer-grid'),
+                sameOrder,
+                grid: box(grid),
+                row: box(row),
+                tile: box(tile),
+                add: box(add),
+                editor: box(editor),
+                dictate: box(dictate),
+                send: box(send)
+              };
+            }, s);
+
+            assert.equal(attState.compactAttr, 'true', `${attLabel}: stays data-op-composer-compact`);
+            assert.equal(attState.compactGridAttr, 'true', `${attLabel}: stays data-op-composer-compact-grid`);
+            assert.equal(attState.twoRowGridAttr, null, `${attLabel}: never switches to two-row grid`);
+            assert.equal(attState.sameOrder, true, `${attLabel}: zero DOM reparenting (ADR-0002)`);
+            assert.ok(Math.abs(attState.row.left - attState.grid.left) <= 2 && Math.abs(attState.row.right - attState.grid.right) <= 2 && Math.abs(attState.row.width - attState.grid.width) <= 2,
+              `${attLabel}: attachment row spans full grid width (${attState.row.width}px vs grid ${attState.grid.width}px)`);
+            assert.ok(attState.row.bottom <= attState.editor.top + 1 && attState.row.bottom <= attState.add.top + 1,
+              `${attLabel}: attachment row sits cleanly above single-line editor row`);
+            assert.ok(attState.editor.left - attState.add.right >= 4 && attState.editor.left - attState.add.right <= 14,
+              `${attLabel}: column 1 stays compact around + (gap ${attState.editor.left - attState.add.right}px, not blown out by ${attState.tile.width}px attachment)`);
+            assert.ok(Math.abs(attState.add.centerY - attState.editor.centerY) <= 4 && Math.abs(attState.dictate.centerY - attState.editor.centerY) <= 4 && Math.abs(attState.send.centerY - attState.editor.centerY) <= 4,
+              `${attLabel}: 3-column controls remain vertically aligned on one row`);
+            assert.ok(attState.add.right <= attState.editor.left + 1 && attState.editor.right <= attState.dictate.left + 1 && attState.dictate.right <= attState.send.left + 1,
+              `${attLabel}: horizontal order stays + | editor | dictate | send`);
+
+            await page.evaluate(() => {
+              document.getElementById('dots-pasted-attachments')?.remove();
+              document.getElementById('dots-unnamed-grid-override')?.remove();
+              delete window.__dotsGridChildrenBefore;
+              window.ObsidianPrismRuntime?.refresh?.();
+            });
+            if (unnamedGrid) {
+              await patchConfig(page, { composerRestyle: false });
+              await page.waitForFunction(() => !document.querySelector('[data-op-composer-primary="true"]'));
+              await patchConfig(page, { composerRestyle: true });
+              await page.waitForFunction(() => document.querySelector('[data-composer-layout]')?.getAttribute('data-op-composer-compact') === 'true');
+            }
+            await page.waitForFunction(() => !document.querySelector('[data-op-composer-attachment="true"]'));
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          }
         }
       }
     }
