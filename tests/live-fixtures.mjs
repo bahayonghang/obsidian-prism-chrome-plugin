@@ -26,6 +26,7 @@ export const LIVE_SELECTORS = {
     model: 'button[aria-label="Select ChatGPT model"]',
     dictate: 'button[aria-label="Dictate"]',
     voice: 'button[aria-label="Start Voice"]',
+    send: 'button[data-testid="send-button"]',
     attachment: '[class*="composerGrid"] [class*="file-tile"]',
     belowSpacer: '.composer-below-spacer',
     // v0.4.3 #41 / v0.4.4 #46 thread-footer variant: structural selectors (no host hash classes).
@@ -36,7 +37,18 @@ export const LIVE_SELECTORS = {
     threadFooterSpacer: '[data-thread-composer-backdrop="true"] + div:empty',
     outerThreadWrappers: 'main [class*="--thread-content-"]',
     disclaimer: '#thread-bottom [class*="disclaimer"]',
-    cornerFloat: '.host-corner-help'
+    cornerFloat: '.host-corner-help',
+    // v0.4.6 #57 Work Mode Model Capsule & Dots View structural selectors (no data-fixture-* or hashed classes).
+    workModelLabel: 'button[data-selected-reasoning-effort] [data-model-selector-label]',
+    workEffortViewport: 'button[data-selected-reasoning-effort] span:has(> [data-reasoning-effort])',
+    workEffortSlots: 'button[data-selected-reasoning-effort] [data-reasoning-effort]',
+    dotsThreadColumn: '.dots-thread-column',
+    dotsComposerWrapper: '.dots-composer-wrapper',
+    dotsFooter: '.dots-footer-container',
+    dotsFooterBackdrop: '.dots-footer-gradient-backdrop',
+    dotsCanvasShells: '.dots-canvas-shell',
+    dotsBottomWrap: '.dots-composer-bottom-wrap',
+    dotsProfilePanel: 'main aside[role="complementary"]'
   },
   gemini: {
     main: MAIN_SELECTORS.gemini,
@@ -239,6 +251,318 @@ export async function applyChatGPTThreadFooter(page, { enabled = true } = {}) {
   await settle(page);
 }
 
+/** v0.4.6 #57: all 9 ChatGPT Work reasoning effort slots rendered inside the animated viewport. */
+export const CHATGPT_WORK_REASONING_EFFORTS = [
+  { key: 'none', label: 'None' },
+  { key: 'minimal', label: 'Minimal' },
+  { key: 'light', label: 'Light' },
+  { key: 'medium', label: 'Medium' },
+  { key: 'high', label: 'High' },
+  { key: 'extra-high', label: 'Extra High' },
+  { key: 'max', label: 'Max' },
+  { key: 'ultra', label: 'Ultra' },
+  { key: 'persistent', label: 'Persistent' }
+];
+
+function resolveWorkEffort(effort) {
+  const raw = String(effort || 'medium').trim().toLowerCase();
+  const normalized = raw === 'xhigh' || raw === 'extra high' ? 'extra-high' : raw;
+  const hit = CHATGPT_WORK_REASONING_EFFORTS.find(item => item.key === normalized || item.label.toLowerCase() === raw);
+  if (!hit) throw new Error(`Unknown Work reasoning effort "${effort}"`);
+  return hit;
+}
+
+/**
+ * Rebuilds the 2026-11-30 ChatGPT Work Mode Model Capsule on chatgpt-live.html (`enabled: false` restores the
+ * default single-segment High button): button carries `data-selected-reasoning-effort`, and its direct child
+ * `<span>` wraps both an independent `[data-model-selector-label]` (e.g. "GPT-6.2 Sol") and a reasoning effort
+ * viewport stacking all 9 `[data-reasoning-effort]` nodes (8 inactive nodes carry `aria-hidden="true"` and inline
+ * `opacity: 0; filter: blur(4px)`, 1 active node carries inline `opacity: 1; filter: blur(0px)`).
+ */
+export async function applyChatGPTWorkModelCapsule(page, { enabled = true, modelName = 'GPT-6.2 Sol', effort = 'medium' } = {}) {
+  const active = resolveWorkEffort(effort);
+  await page.evaluate(({ enabled, modelName, activeKey, efforts, modelSelector }) => {
+    const button = document.querySelector(modelSelector);
+    if (!button) return;
+    const store = window.__prismWorkModelFixture || (window.__prismWorkModelFixture = {});
+    if (!store.saved) {
+      store.saved = {
+        effortAttr: button.getAttribute('data-selected-reasoning-effort'),
+        children: [...button.childNodes].map(node => node.cloneNode(true))
+      };
+    }
+    if (!enabled) {
+      if (store.saved.effortAttr === null) button.removeAttribute('data-selected-reasoning-effort');
+      else button.setAttribute('data-selected-reasoning-effort', store.saved.effortAttr);
+      button.replaceChildren(...store.saved.children.map(node => node.cloneNode(true)));
+      return;
+    }
+
+    button.setAttribute('data-selected-reasoning-effort', activeKey);
+    const directWrap = document.createElement('span');
+    // Non-selector hashed class token used solely to verify probe redaction never leaks hashed classes.
+    directWrap.className = 'workCapsuleWrap__a8K2m9';
+
+    const labelEl = document.createElement('span');
+    labelEl.setAttribute('data-model-selector-label', 'true');
+    labelEl.textContent = modelName;
+
+    const viewport = document.createElement('span');
+    for (const item of efforts) {
+      const slot = document.createElement('span');
+      slot.setAttribute('data-reasoning-effort', item.key);
+      slot.textContent = item.label;
+      if (item.key === activeKey) {
+        slot.style.opacity = '1';
+        slot.style.filter = 'blur(0px)';
+      } else {
+        slot.setAttribute('aria-hidden', 'true');
+        slot.style.opacity = '0';
+        slot.style.filter = 'blur(4px)';
+      }
+      viewport.append(slot);
+    }
+
+    const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chevron.setAttribute('viewBox', '0 0 24 24');
+    chevron.setAttribute('aria-hidden', 'true');
+    const chevronPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    chevronPath.setAttribute('d', 'm6 9 6 6 6-6');
+    chevron.append(chevronPath);
+
+    directWrap.append(labelEl, viewport);
+    button.replaceChildren(directWrap, chevron);
+  }, { enabled, modelName, activeKey: active.key, efforts: CHATGPT_WORK_REASONING_EFFORTS, modelSelector: LIVE_SELECTORS.chatgpt.model });
+  await settle(page);
+  return active;
+}
+
+/**
+ * Switches the active reasoning effort slot in place on an active ChatGPT Work Mode Model Capsule fixture.
+ * Accepts effort keys ('medium', 'extra-high', 'xhigh', ...) or display labels ('Medium', 'Extra High', ...).
+ */
+export async function setChatGPTWorkReasoningEffort(page, effort) {
+  const active = resolveWorkEffort(effort);
+  await page.evaluate(({ activeKey, modelSelector }) => {
+    const button = document.querySelector(modelSelector);
+    if (!button) return;
+    button.setAttribute('data-selected-reasoning-effort', activeKey);
+    for (const slot of button.querySelectorAll('[data-reasoning-effort]')) {
+      const isMatch = slot.getAttribute('data-reasoning-effort') === activeKey;
+      if (isMatch) {
+        slot.removeAttribute('aria-hidden');
+        slot.style.opacity = '1';
+        slot.style.filter = 'blur(0px)';
+      } else {
+        slot.setAttribute('aria-hidden', 'true');
+        slot.style.opacity = '0';
+        slot.style.filter = 'blur(4px)';
+      }
+    }
+  }, { activeKey: active.key, modelSelector: LIVE_SELECTORS.chatgpt.model });
+  await settle(page);
+  return active;
+}
+
+/**
+ * Rebuilds the 2026-11-30 ChatGPT Dots View on chatgpt-live.html (`enabled: false` restores the default fixture):
+ * - Injects a `<style>` with `@layer components` zero-border `!important` rule on the composer surface.
+ * - Replaces `.composer-parent` with 3 nested opaque dark canvas shells inside Primary Surface (`main`),
+ *   a flex-column message scroller carrying a bottom fade mask, a 48rem message column, an overlaid footer
+ *   holding a 78px full-width opaque sibling gradient black band (sibling, not ancestor) plus a 48rem
+ *   composer wrapper and 12px extra bottom wrapper (~16.6px composer bottom gap), and a toggleable right
+ *   profile side panel (`aside[role="complementary"]`).
+ * - Transforms the composer into the native 42px single-line 3-column grid (`+`, editor, dictate + send)
+ *   with NO Model Capsule.
+ */
+export async function applyChatGPTDotsView(page, { enabled = true, profileOpen = false, sendDisabled = false } = {}) {
+  await page.evaluate(({ enabled, profileOpen, sendDisabled }) => {
+    const main = document.querySelector('main');
+    const scroller = document.querySelector('[data-prism-test-scroller]');
+    const form = document.querySelector('form[data-chatgpt-composer]');
+    const layout = form?.querySelector('[data-composer-layout]');
+    const grid = form?.querySelector('[class*="composerGrid"]');
+    const store = window.__prismDotsFixture || (window.__prismDotsFixture = {});
+
+    const restore = () => {
+      if (store.layerStyle?.isConnected) store.layerStyle.remove();
+      store.layerStyle = null;
+      if (!store.active) return;
+      const { composerParent, transcript, dock, headerNode, trailingChildren, composerExtraClass } = store;
+      if (composerExtraClass && layout) layout.classList.remove(composerExtraClass);
+      if (scroller) {
+        scroller.classList.remove('dots-message-scroller');
+        const dotsCol = scroller.querySelector('.dots-thread-column');
+        if (dotsCol && transcript) {
+          transcript.append(...dotsCol.childNodes);
+          dotsCol.remove();
+          scroller.append(transcript);
+        }
+      }
+      if (grid && headerNode && !headerNode.isConnected) grid.prepend(headerNode);
+      const trailing = grid?.querySelector('.composer-trailing');
+      if (trailing && trailingChildren) trailing.replaceChildren(...trailingChildren);
+      if (dock && form) dock.querySelector('.composer-column')?.prepend(form);
+      if (composerParent && scroller && dock) {
+        composerParent.replaceChildren(scroller, dock);
+      }
+      store.workspace?.remove();
+      if (composerParent && !composerParent.isConnected && main) main.append(composerParent);
+      store.workspace = null;
+      store.active = false;
+    };
+
+    restore();
+    if (!enabled || !main || !scroller || !form || !layout || !grid) return;
+
+    const composerParent = document.querySelector('.composer-parent');
+    const transcript = scroller.querySelector('[class*="transcriptContent"]');
+    const dock = document.querySelector('#thread-bottom-container');
+    const headerNode = grid.querySelector('.composer-header');
+    const trailing = grid.querySelector('.composer-trailing');
+    if (!composerParent || !transcript || !dock || !trailing) return;
+
+    store.composerParent = composerParent;
+    store.transcript = transcript;
+    store.dock = dock;
+    store.headerNode = headerNode;
+    store.trailingChildren = [...trailing.childNodes];
+    // Non-selector hashed class token used solely to verify probe redaction never leaks hashed classes.
+    store.composerExtraClass = 'dotsComposerCard__x9k2m7';
+
+    // Inject real @layer components zero-border !important rule matching Dots composer surface.
+    const layerStyle = document.createElement('style');
+    layerStyle.textContent = [
+      '/* 2026-11-30 ChatGPT Dots host @layer components zero-border override. */',
+      '@layer components {',
+      '  .dots-footer-container form[data-chatgpt-composer] [data-composer-layout] {',
+      '    border: 0 none transparent !important;',
+      '  }',
+      '}'
+    ].join('\n');
+    document.head.append(layerStyle);
+    store.layerStyle = layerStyle;
+
+    // Remove attachment header & Model Capsule; keep native single-line 3-column grid (+, editor, dictate + send).
+    headerNode?.remove();
+    const dictateBtn = trailing.querySelector('button[aria-label="Dictate"]') || document.createElement('button');
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.setAttribute('data-testid', 'send-button');
+    sendBtn.setAttribute('aria-label', 'Send prompt');
+    sendBtn.disabled = Boolean(sendDisabled);
+    const sendSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    sendSvg.setAttribute('viewBox', '0 0 24 24');
+    sendSvg.setAttribute('aria-hidden', 'true');
+    const sendPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    sendPath.setAttribute('d', 'M12 19V5m0 0-6 6m6-6 6 6');
+    sendSvg.append(sendPath);
+    sendBtn.append(sendSvg);
+    trailing.replaceChildren(dictateBtn, sendBtn);
+    layout.classList.add(store.composerExtraClass);
+
+    // Move turns into Dots 48rem message column inside flex-column scroller with bottom fade mask.
+    const dotsThreadCol = document.createElement('div');
+    dotsThreadCol.className = 'dots-thread-column';
+    dotsThreadCol.append(...transcript.childNodes);
+    transcript.remove();
+    scroller.classList.add('dots-message-scroller');
+    scroller.append(dotsThreadCol);
+
+    // Build 3 nested opaque dark canvas shells inside Primary Surface.
+    const workspace = document.createElement('div');
+    workspace.className = 'dots-workspace-layout';
+    const shell1 = document.createElement('div');
+    shell1.className = 'dots-canvas-shell dots-canvas-shell-1 [--thread-content-responsive-max-width:48rem] dotsCanvasShell__b7M4q2';
+    const shell2 = document.createElement('div');
+    shell2.className = 'dots-canvas-shell dots-canvas-shell-2';
+    const shell3 = document.createElement('div');
+    shell3.className = 'dots-canvas-shell dots-canvas-shell-3';
+
+    // Build Dots footer container with 78px full-width opaque sibling gradient black band (sibling, not ancestor).
+    const footer = document.createElement('div');
+    footer.className = 'dots-footer-container';
+    const siblingBand = document.createElement('div');
+    siblingBand.className = 'dots-footer-gradient-backdrop dotsGradientBand_8a4c2e9f';
+    const composerOuter = document.createElement('div');
+    composerOuter.className = 'dots-composer-outer';
+    const composerWrapper = document.createElement('div');
+    composerWrapper.className = 'dots-composer-wrapper';
+    composerWrapper.append(form);
+    const bottomWrap = document.createElement('div');
+    bottomWrap.className = 'dots-composer-bottom-wrap';
+    composerOuter.append(composerWrapper, bottomWrap);
+    footer.append(siblingBand, composerOuter);
+
+    shell3.append(scroller, footer);
+    shell2.append(shell3);
+    shell1.append(shell2);
+
+    // Toggleable right profile side panel reproducing horizontal shift/footprint.
+    const profilePanel = document.createElement('aside');
+    profilePanel.className = 'dots-profile-panel dotsProfileRail__c4D9p1';
+    profilePanel.setAttribute('role', 'complementary');
+    profilePanel.setAttribute('aria-label', 'Profile panel');
+    profilePanel.hidden = !profileOpen;
+    const panelTitle = document.createElement('h2');
+    panelTitle.className = 'dots-profile-title';
+    panelTitle.textContent = 'Workspace profile';
+    const panelActions = document.createElement('div');
+    panelActions.className = 'dots-profile-actions';
+    for (const label of ['Overview', 'Files']) {
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.textContent = label;
+      panelActions.append(actionBtn);
+    }
+    profilePanel.append(panelTitle, panelActions);
+
+    workspace.append(shell1, profilePanel);
+    dock.remove();
+    composerParent.replaceWith(workspace);
+    store.workspace = workspace;
+    store.active = true;
+  }, { enabled, profileOpen, sendDisabled });
+  await settle(page);
+}
+
+/** Toggles the ChatGPT Dots right profile side panel open (`true`), closed (`false`), or inverted (omitted). */
+export async function toggleChatGPTDotsProfilePanel(page, open) {
+  const result = await page.evaluate(({ open, panelSelector }) => {
+    const panel = document.querySelector(panelSelector);
+    if (!panel) return { found: false, open: false };
+    const nextOpen = typeof open === 'boolean' ? open : panel.hidden;
+    panel.hidden = !nextOpen;
+    return { found: true, open: nextOpen };
+  }, { open, panelSelector: LIVE_SELECTORS.chatgpt.dotsProfilePanel });
+  await settle(page);
+  return result;
+}
+
+/** Sample regions around the Dots Composer Surface for pixel verification of the 78px opaque sibling band & canvas shells. */
+export async function dotsRegions(page) {
+  return page.evaluate(({ composerSel, backdropSel, mainSel }) => {
+    const box = node => { const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+    const composer = box(document.querySelector(composerSel));
+    const backdrop = box(document.querySelector(backdropSel));
+    const main = box(document.querySelector(mainSel));
+    const x = Math.max(main.left + 16, composer.left - 48);
+    const width = Math.min(24, Math.max(8, composer.left - 8 - x));
+    const belowGap = backdrop.bottom - composer.bottom;
+    const belowHeight = Math.min(10, Math.max(2, Math.floor(belowGap - 4)));
+    return {
+      composer, backdrop, main,
+      left: { x, y: Math.round(composer.bottom - 10), width, height: 6 },
+      below: { x: Math.round(composer.left + 24), y: Math.round(composer.bottom + 3), width: 24, height: belowHeight },
+      above: { x, y: Math.round(backdrop.top - 36), width, height: 8 }
+    };
+  }, {
+    composerSel: LIVE_SELECTORS.chatgpt.composer,
+    backdropSel: LIVE_SELECTORS.chatgpt.dotsFooterBackdrop,
+    mainSel: LIVE_SELECTORS.chatgpt.main
+  });
+}
+
 /**
  * Runs `body({ page, context, errors })` on a live fixture and always closes the context. `suite` is the shared
  * live-fixture bundle from browser-smoke.mjs ({ browser, engine, interceptFixtures, fixtureBridge, styles,
@@ -263,7 +587,23 @@ export async function onLiveFixture(suite, host, { failure, initial, colorScheme
 export async function injectExtension(page, { styles, stylesByHost, scripts }, { waitFor } = {}) {
   const host = page.url().includes('gemini.google.com') ? 'gemini' : 'chatgpt';
   const hostStyles = stylesByHost?.[host] || styles;
-  for (const content of hostStyles) await page.addStyleTag({ content });
+  // Mirror manifest.json: document_start styles (prism-tokens, common, host-*) load ahead of host
+  // <style> tags (including host @layer components); document_idle styles (temml-local.css) append after.
+  const startCount = hostStyles.length > 1 ? hostStyles.length - 1 : hostStyles.length;
+  const startStyles = hostStyles.slice(0, startCount);
+  const idleStyles = hostStyles.slice(startCount);
+  if (startStyles.length) {
+    await page.evaluate(cssList => {
+      const head = document.head || document.documentElement;
+      const anchor = head.firstChild;
+      for (const content of cssList) {
+        const style = document.createElement('style');
+        style.textContent = content;
+        head.insertBefore(style, anchor);
+      }
+    }, startStyles);
+  }
+  for (const content of idleStyles) await page.addStyleTag({ content });
   for (const content of scripts) await page.addScriptTag({ content });
   await page.waitForFunction(() => window.ObsidianPrismRuntime?.diagnostics().enabled);
   if (waitFor) await page.waitForSelector(waitFor);
@@ -803,6 +1143,365 @@ async function checkChatGPTThreadFooterBaseline(suite) {
   });
 }
 
+/** v0.4.6 #57: ChatGPT Work Mode Model Capsule native baseline & probe privacy (without extension). */
+async function checkChatGPTWorkModelCapsuleBaseline(suite) {
+  const { engine, probeSource } = suite;
+  await onLiveFixture({ ...suite, fixtureBridge: undefined }, 'chatgpt', { failure: 'chatgpt-work-model-baseline-failure' }, async ({ page, errors }) => {
+    const original = await page.locator(LIVE_SELECTORS.chatgpt.model).evaluate(node => ({
+      effort: node.getAttribute('data-selected-reasoning-effort'),
+      text: node.textContent.trim(),
+      slots: node.querySelectorAll('[data-reasoning-effort]').length,
+      labels: node.querySelectorAll('[data-model-selector-label]').length
+    }));
+    await applyChatGPTWorkModelCapsule(page, { enabled: true, modelName: 'GPT-6.2 Sol', effort: 'medium' });
+
+    const inspectWorkCapsule = () => page.evaluate(({ model, workModelLabel, workEffortViewport, workEffortSlots }) => {
+      const btn = document.querySelector(model);
+      const label = document.querySelector(workModelLabel);
+      const viewport = document.querySelector(workEffortViewport);
+      const slots = [...document.querySelectorAll(workEffortSlots)];
+      const directChild = [...btn.children].find(ch => ch.contains(label) && ch.contains(viewport));
+      const labelStyle = getComputedStyle(label);
+      const vpRect = viewport.getBoundingClientRect();
+      return {
+        selectedEffort: btn.getAttribute('data-selected-reasoning-effort'),
+        directChildTag: directChild?.localName || null,
+        directChildWrapsBoth: Boolean(directChild),
+        labelText: label.textContent.trim(),
+        labelColor: labelStyle.color,
+        labelFontWeight: Number(labelStyle.fontWeight),
+        labelOpacity: parseFloat(labelStyle.opacity),
+        viewportWidth: vpRect.width,
+        viewportLeft: vpRect.left,
+        slots: slots.map(slot => {
+          const cs = getComputedStyle(slot);
+          const r = slot.getBoundingClientRect();
+          return {
+            key: slot.getAttribute('data-reasoning-effort'),
+            text: slot.textContent.trim(),
+            ariaHidden: slot.getAttribute('aria-hidden'),
+            opacity: parseFloat(cs.opacity),
+            filter: cs.filter,
+            inlineOpacity: slot.style.opacity,
+            inlineFilter: slot.style.filter,
+            leftDelta: Math.abs(r.left - vpRect.left),
+            topDelta: Math.abs(r.top - vpRect.top)
+          };
+        })
+      };
+    }, LIVE_SELECTORS.chatgpt);
+
+    const mediumState = await inspectWorkCapsule();
+    assert.equal(mediumState.selectedEffort, 'medium', 'Work baseline: active effort attr is medium');
+    assert.equal(mediumState.directChildTag, 'span', 'Work baseline: direct child wrapping model label + effort viewport is <span>');
+    assert.equal(mediumState.directChildWrapsBoth, true, 'Work baseline: single direct child wraps both primary model label and effort viewport');
+    assert.equal(mediumState.labelText, 'GPT-6.2 Sol', 'Work baseline: independent primary model selector label renders GPT-6.2 Sol');
+    assert.equal(mediumState.labelColor, 'rgb(236, 236, 236)', 'Work baseline: primary model label keeps neutral foreground #ececec');
+    assert.equal(mediumState.labelOpacity, 1);
+    assert.equal(mediumState.slots.length, 9, 'Work baseline: all 9 reasoning effort slots exist in viewport');
+    assert.deepEqual(
+      mediumState.slots.map(slot => slot.text),
+      CHATGPT_WORK_REASONING_EFFORTS.map(item => item.label),
+      'Work baseline: effort slot labels match the 9 live reasoning efforts'
+    );
+
+    const assertEffortSlotStates = (state, expectedKey, expectedLabel) => {
+      const visible = state.slots.filter(slot => slot.opacity > 0);
+      const hidden = state.slots.filter(slot => slot.opacity === 0);
+      assert.equal(visible.length, 1, `Work baseline (${expectedKey}): exactly 1 effort slot is visible`);
+      assert.equal(hidden.length, 8, `Work baseline (${expectedKey}): exactly 8 effort slots have opacity 0`);
+      const active = visible[0];
+      assert.equal(active.key, expectedKey);
+      assert.equal(active.text, expectedLabel);
+      assert.equal(active.ariaHidden, null, `Work baseline (${expectedKey}): active slot has no aria-hidden="true"`);
+      assert.equal(active.opacity, 1);
+      assert.ok(active.filter === 'none' || active.filter === 'blur(0px)', `Work baseline (${expectedKey}): active slot has zero blur (got ${active.filter})`);
+      assert.equal(active.inlineOpacity, '1');
+      assert.equal(active.inlineFilter, 'blur(0px)');
+      for (const slot of hidden) {
+        assert.equal(slot.ariaHidden, 'true', `Work baseline (${expectedKey}): inactive slot ${slot.key} has aria-hidden="true"`);
+        assert.equal(slot.opacity, 0, `Work baseline (${expectedKey}): inactive slot ${slot.key} has computed opacity 0`);
+        assert.equal(slot.filter, 'blur(4px)', `Work baseline (${expectedKey}): inactive slot ${slot.key} retains blur(4px)`);
+        assert.equal(slot.inlineOpacity, '0');
+        assert.equal(slot.inlineFilter, 'blur(4px)');
+        assert.ok(slot.leftDelta <= 1.5 && slot.topDelta <= 2, `Work baseline (${expectedKey}): inactive slot ${slot.key} stacks over viewport (dLeft=${slot.leftDelta}, dTop=${slot.topDelta})`);
+      }
+    };
+    assertEffortSlotStates(mediumState, 'medium', 'Medium');
+
+    // Verify helper switches active effort cleanly for Ticket #58 reuse.
+    await setChatGPTWorkReasoningEffort(page, 'extra-high');
+    const extraHighState = await inspectWorkCapsule();
+    assert.equal(extraHighState.selectedEffort, 'extra-high');
+    assertEffortSlotStates(extraHighState, 'extra-high', 'Extra High');
+
+    // Run full read-only probe privacy + Work Model Capsule structural checks.
+    const probeResult = await assertProbePrivacy(page, 'chatgpt', probeSource);
+    const probeJson = JSON.stringify(probeResult);
+    for (const secret of ['GPT-6.2 Sol', 'Extra High', 'Persistent', 'Minimal', 'Medium', 'workCapsuleWrap__a8K2m9']) {
+      assert.equal(probeJson.includes(secret), false, `Work baseline probe omits "${secret}"`);
+    }
+    const capsule = probeResult.targets.modelCapsule;
+    assert.equal(capsule.count, 1, 'Work probe captures Model Capsule');
+    assert.equal(capsule.samples[0].selectedEffort, 'extra-high');
+    assert.equal(capsule.samples[0].effortSlotCount, 9);
+    assert.equal(capsule.samples[0].visibleSlotCount, 1);
+    assert.equal(capsule.samples[0].blurredVisibleSlotCount, 0);
+    assert.equal(capsule.samples[0].ariaHiddenSlotCount, 8);
+    assert.equal(capsule.samples[0].hasSeparateModelLabel, true);
+    assert.equal(capsule.samples[0].hasEffortViewport, true);
+    assert.equal(capsule.samples[0].labelAndViewportSeparated, true);
+    assert.equal(capsule.samples[0].directChildWrapsBoth, true);
+    assert.equal(capsule.samples[0].isDualSegment, true);
+    assert.equal(capsule.samples[0].modelLabel.style.color, 'rgb(236, 236, 236)');
+
+    // Restoring { enabled: false } returns the exact default single-segment High button.
+    await applyChatGPTWorkModelCapsule(page, { enabled: false });
+    const restored = await page.locator(LIVE_SELECTORS.chatgpt.model).evaluate(node => ({
+      effort: node.getAttribute('data-selected-reasoning-effort'),
+      text: node.textContent.trim(),
+      slots: node.querySelectorAll('[data-reasoning-effort]').length,
+      labels: node.querySelectorAll('[data-model-selector-label]').length
+    }));
+    assert.deepEqual(restored, original, 'Work baseline: { enabled: false } restores default single-segment High model button');
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Work Model Capsule native baseline (9 stacked slots, 1 visible, effort switch & private probe)`);
+  });
+}
+
+/** v0.4.6 #57: ChatGPT Dots View native baseline & probe privacy (without extension). */
+async function checkChatGPTDotsViewBaseline(suite) {
+  const { engine, probeSource } = suite;
+  await onLiveFixture({ ...suite, fixtureBridge: undefined }, 'chatgpt', { failure: 'chatgpt-dots-view-baseline-failure' }, async ({ page, errors }) => {
+    const originalComposerRect = await page.locator(LIVE_SELECTORS.chatgpt.composer).evaluate(node => node.getBoundingClientRect().toJSON());
+    await applyChatGPTDotsView(page, { enabled: true, profileOpen: false });
+    await page.locator(LIVE_SELECTORS.chatgpt.scroller).evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await settle(page);
+
+    // 1. Composer surface: @layer components zero-border !important, 42px single-line 3-column grid, NO Model Capsule, ~16.6px bottom gap.
+    const shape = await page.evaluate(s => {
+      const composer = document.querySelector(s.composer);
+      const grid = document.querySelector(s.composerGrid);
+      const scroller = document.querySelector(s.scroller);
+      const threadCol = document.querySelector(s.dotsThreadColumn);
+      const composerWrap = document.querySelector(s.dotsComposerWrapper);
+      const footer = document.querySelector(s.dotsFooter);
+      const backdrop = document.querySelector(s.dotsFooterBackdrop);
+      const bottomWrap = document.querySelector(s.dotsBottomWrap);
+      const shells = [...document.querySelectorAll(s.dotsCanvasShells)];
+      const cs = getComputedStyle(composer);
+      const gcs = getComputedStyle(grid);
+      const scs = getComputedStyle(scroller);
+      const bcs = getComputedStyle(backdrop);
+      const cRect = composer.getBoundingClientRect();
+      const bRect = backdrop.getBoundingClientRect();
+      const fRect = footer.getBoundingClientRect();
+      const mainRect = document.querySelector(s.main).getBoundingClientRect();
+      return {
+        borders: {
+          topW: cs.borderTopWidth, topS: cs.borderTopStyle,
+          rightW: cs.borderRightWidth, rightS: cs.borderRightStyle,
+          bottomW: cs.borderBottomWidth, bottomS: cs.borderBottomStyle,
+          leftW: cs.borderLeftWidth, leftS: cs.borderLeftStyle
+        },
+        cardHeight: Math.round(cRect.height * 10) / 10,
+        cardWidth: Math.round(cRect.width * 10) / 10,
+        bottomGap: Math.round((window.innerHeight - cRect.bottom) * 10) / 10,
+        bottomWrapHeight: Math.round(bottomWrap.getBoundingClientRect().height * 10) / 10,
+        gridDisplay: gcs.display,
+        gridColumnsCount: gcs.gridTemplateColumns.split(/\s+/).length,
+        gridFirstTrack: gcs.gridTemplateColumns.split(/\s+/)[0],
+        modelCapsuleCount: document.querySelectorAll(s.model).length,
+        hasAdd: Boolean(composer.querySelector(s.add)),
+        hasEditor: Boolean(composer.querySelector(s.editor)),
+        hasDictate: Boolean(composer.querySelector(s.dictate)),
+        hasSend: Boolean(composer.querySelector(s.send)),
+        backdropIsSibling: backdrop.parentElement === footer && !backdrop.contains(composer) && !composer.contains(backdrop),
+        backdropHeight: Math.round(bRect.height * 10) / 10,
+        backdropWidth: Math.round(bRect.width * 10) / 10,
+        footerWidth: Math.round(fRect.width * 10) / 10,
+        backdropBgImage: bcs.backgroundImage,
+        shellCount: shells.length,
+        shellsNested: shells.length === 3 && shells[0].contains(shells[1]) && shells[1].contains(shells[2]) && shells[2].contains(scroller),
+        shellBackgrounds: shells.map(el => getComputedStyle(el).backgroundColor),
+        scrollerDisplay: scs.display,
+        scrollerFlexDirection: scs.flexDirection,
+        scrollerMask: scs.maskImage || 'none',
+        scrollerWebkitMask: scs.webkitMaskImage || 'none',
+        scrollerOverflows: scroller.scrollHeight > scroller.clientHeight + 1,
+        threadColWidth: Math.round(threadCol.getBoundingClientRect().width * 10) / 10,
+        composerWrapWidth: Math.round(composerWrap.getBoundingClientRect().width * 10) / 10,
+        mainWidth: Math.round(mainRect.width * 10) / 10
+      };
+    }, LIVE_SELECTORS.chatgpt);
+
+    assert.deepEqual(
+      shape.borders,
+      { topW: '0px', topS: 'none', rightW: '0px', rightS: 'none', bottomW: '0px', bottomS: 'none', leftW: '0px', leftS: 'none' },
+      'Dots native: @layer components forces 0px none border on all four sides'
+    );
+    // Falsifiability check: an unlayered !important 1px solid border MUST lose to host @layer components !important.
+    const unlayeredOutcome = await page.evaluate(sel => {
+      const style = document.createElement('style');
+      style.textContent = `${sel} { border: 1px solid rgb(255, 255, 255) !important; }`;
+      document.head.append(style);
+      const cs = getComputedStyle(document.querySelector(sel));
+      const out = { width: cs.borderTopWidth, style: cs.borderTopStyle };
+      style.remove();
+      return out;
+    }, LIVE_SELECTORS.chatgpt.composer);
+    assert.deepEqual(unlayeredOutcome, { width: '0px', style: 'none' }, 'Dots native: @layer components !important beats unlayered !important border');
+
+    near(shape.cardHeight, 42, 2, 'Dots native single-line composer height');
+    near(shape.cardWidth, 768, 1, 'Dots native composer width (48rem)');
+    near(shape.bottomWrapHeight, 12, 0.5, 'Dots native extra bottom wrapper height');
+    near(shape.bottomGap, 16.6, 1.2, 'Dots native composer bottom gap');
+    assert.equal(shape.gridDisplay, 'grid');
+    assert.equal(shape.gridColumnsCount, 3, 'Dots native composer is a 3-column grid');
+    assert.equal(shape.gridFirstTrack, '36px');
+    assert.equal(shape.modelCapsuleCount, 0, 'Dots native composer has NO Model Capsule');
+    assert.equal(shape.hasAdd && shape.hasEditor && shape.hasDictate && shape.hasSend, true, 'Dots native composer has +, editor, dictate, and send');
+
+    // Verify native single-line geometry (+, editor, dictate, send share one row left-to-right).
+    const geo = await controlGeometry(page, LIVE_SELECTORS.chatgpt.composerGrid, {
+      add: LIVE_SELECTORS.chatgpt.add,
+      editor: LIVE_SELECTORS.chatgpt.editor,
+      dictate: LIVE_SELECTORS.chatgpt.dictate,
+      send: LIVE_SELECTORS.chatgpt.send
+    });
+    near(geo.controls.add.centerY, geo.controls.editor.centerY, 6, 'Dots native: + aligns with editor row');
+    near(geo.controls.dictate.centerY, geo.controls.editor.centerY, 6, 'Dots native: dictate aligns with editor row');
+    near(geo.controls.send.centerY, geo.controls.editor.centerY, 6, 'Dots native: send aligns with editor row');
+    assert.ok(geo.controls.add.right <= geo.controls.editor.left + 1 && geo.controls.editor.right <= geo.controls.dictate.left + 1 && geo.controls.dictate.right <= geo.controls.send.left + 1, 'Dots native order is + | editor | dictate | send');
+
+    // 2. Sibling 78px opaque gradient black band (sibling, not ancestor) + 3 nested opaque dark canvas shells.
+    assert.equal(shape.backdropIsSibling, true, 'Dots native: 78px gradient band is a sibling inside footer, not a composer ancestor');
+    near(shape.backdropHeight, 78, 0.5, 'Dots native: sibling gradient band height is 78px');
+    near(shape.backdropWidth, shape.mainWidth, 1, 'Dots native: sibling gradient band spans full main width');
+    assert.match(shape.backdropBgImage, /linear-gradient/, 'Dots native: sibling band paints gradient');
+    assert.equal(shape.shellCount, 3, 'Dots native: 3 nested canvas shells inside Primary Surface');
+    assert.equal(shape.shellsNested, true, 'Dots native: 3 canvas shells are strictly nested around scroller');
+    assert.deepEqual(shape.shellBackgrounds, ['rgb(24, 24, 24)', 'rgb(29, 29, 29)', 'rgb(33, 33, 33)'], 'Dots native: all 3 nested canvas shells paint opaque dark backgrounds');
+
+    // Pixel verification: left & below composer show opaque #0e0e0e (rgb 14) sibling band; above shows Shell 3 #212121 (rgb 33).
+    const regions = await dotsRegions(page);
+    for (const name of ['left', 'below']) {
+      const { mean } = await regionStats(page, regions[name]);
+      for (const ch of ['r', 'g', 'b']) near(mean[ch], 14, 3, `${engine} Dots native ${name} of composer shows opaque 78px gradient black band (${ch})`);
+    }
+    const aboveMean = (await regionStats(page, regions.above)).mean;
+    for (const ch of ['r', 'g', 'b']) near(aboveMean[ch], 33, 3, `${engine} Dots native above footer shows opaque Shell 3 dark canvas (${ch})`);
+
+    // 3. Flex-column scroller with bottom fade mask & genuine flex-shrink collapse physics on unguarded ::after.
+    assert.equal(shape.scrollerDisplay, 'flex');
+    assert.equal(shape.scrollerFlexDirection, 'column');
+    assert.equal(shape.scrollerOverflows, true, 'Dots native: flex-column scroller overflows vertically');
+    assert.ok(/linear-gradient/.test(shape.scrollerMask) || /linear-gradient/.test(shape.scrollerWebkitMask), 'Dots native: scroller carries bottom fade mask');
+    const flexCollapseCheck = await page.evaluate(scrollerSel => {
+      const style = document.createElement('style');
+      style.textContent = `${scrollerSel}::after { content: ""; display: block; height: 96px; }`;
+      document.head.append(style);
+      const after = getComputedStyle(document.querySelector(scrollerSel), '::after');
+      const result = { height: parseFloat(after.height), flexShrink: after.flexShrink };
+      style.remove();
+      return result;
+    }, LIVE_SELECTORS.chatgpt.scroller);
+    assert.equal(flexCollapseCheck.height, 0, 'Dots native: flex-column scroller squashes unguarded ::after clearance to 0px');
+
+    // 4. 48rem width limiters on message column & composer wrapper.
+    const para = await paragraphWidth(page, LIVE_SELECTORS.chatgpt.paragraph);
+    near(shape.threadColWidth, 808, 1, 'Dots native: message column limited to 48rem + 40px (808px)');
+    near(para.box, 768, 1, 'Dots native: assistant paragraph limited to 48rem (768px)');
+    near(shape.composerWrapWidth, 808, 1, 'Dots native: composer wrapper limited to 48rem + 40px (808px)');
+
+    // 5. Probe privacy & Dots structural report with right profile side panel CLOSED.
+    const runDotsProbe = async () => {
+      await page.locator(LIVE_SELECTORS.chatgpt.editor).click();
+      await page.keyboard.type('PRISM-CANARY-DRAFT-7351');
+      const secrets = await probeSecrets(page);
+      assert.ok(secrets.texts.some(t => t.includes('PRISM-CANARY-DRAFT-7351')));
+      assert.ok(secrets.ids.length >= 3);
+      const result = await page.evaluate(source => (0, eval)(source), probeSource);
+      const json = JSON.stringify(result);
+      for (const text of secrets.texts) assert.equal(json.includes(text), false, `Dots probe leaked text "${text.slice(0, 40)}"`);
+      for (const id of secrets.ids) assert.equal(json.includes(id), false, `Dots probe leaked id "${id}"`);
+      for (const leaked of ['prism-live-fixture', 'dotsComposerCard__x9k2m7', 'dotsGradientBand_8a4c2e9f', 'dotsCanvasShell__b7M4q2', 'dotsProfileRail__c4D9p1']) {
+        assert.equal(json.includes(leaked), false, `Dots probe leaked "${leaked}"`);
+      }
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+      await page.keyboard.press('Backspace');
+      return result;
+    };
+
+    const closedProbe = await runDotsProbe();
+    assert.equal(closedProbe.targets.modelCapsule.count, 0, 'Dots probe reports 0 Model Capsule buttons');
+    assert.equal(closedProbe.bottomOffsets.dockBottomOffset, 0);
+    near(closedProbe.bottomOffsets.composerBottomOffset, 16.6, 1.2, 'Dots probe composerBottomOffset');
+    const dotsClosed = closedProbe.targets.dotsView;
+    assert.equal(dotsClosed.composerBorder.hasVisibleBorder, false);
+    assert.equal(dotsClosed.composerBorder.cascade.zeroBorderLayer, 'components');
+    assert.equal(dotsClosed.composerBorder.cascade.layeredZeroBorderActive, true);
+    assert.equal(dotsClosed.composerBorder.hasModelCapsule, false);
+    assert.equal(dotsClosed.footerSiblingBackdrop.count, 1);
+    near(dotsClosed.footerSiblingBackdrop.samples[0].rect.height, 78, 0.5, 'Dots probe sibling gradient band height');
+    assert.equal(dotsClosed.opaqueCanvasShells.count, 3);
+    assert.equal(dotsClosed.scrollerLayout.isFlexColumn, true);
+    assert.equal(dotsClosed.scrollerLayout.hasFadeMask, true);
+    assert.equal(dotsClosed.profileSidePanel.open, false);
+    assert.equal(dotsClosed.profileSidePanel.rightInsetPx, 0);
+    near(dotsClosed.profileSidePanel.composerCenterShiftPx, 0, 1, 'Dots closed profile panel shift');
+
+    // 6. Right profile side panel toggle reproduces horizontal shift & footprint.
+    const beforePanel = await page.evaluate(s => ({
+      composerLeft: document.querySelector(s.composer).getBoundingClientRect().left,
+      threadLeft: document.querySelector(s.dotsThreadColumn).getBoundingClientRect().left
+    }), LIVE_SELECTORS.chatgpt);
+
+    const openedToggle = await toggleChatGPTDotsProfilePanel(page, true);
+    assert.deepEqual(openedToggle, { found: true, open: true });
+    const afterPanel = await page.evaluate(s => ({
+      panelWidth: document.querySelector(s.dotsProfilePanel).getBoundingClientRect().width,
+      panelLeft: document.querySelector(s.dotsProfilePanel).getBoundingClientRect().left,
+      composerLeft: document.querySelector(s.composer).getBoundingClientRect().left,
+      composerRight: document.querySelector(s.composer).getBoundingClientRect().right,
+      threadLeft: document.querySelector(s.dotsThreadColumn).getBoundingClientRect().left
+    }), LIVE_SELECTORS.chatgpt);
+    near(afterPanel.panelWidth, 360, 1, 'Dots right profile panel width');
+    near(beforePanel.composerLeft - afterPanel.composerLeft, 180, 1.5, 'Dots opening profile panel shifts composer left by half panel width');
+    near(beforePanel.threadLeft - afterPanel.threadLeft, 180, 1.5, 'Dots opening profile panel shifts message column left by half panel width');
+    assert.ok(afterPanel.composerRight <= afterPanel.panelLeft + 0.5, 'Dots composer clears open profile panel');
+
+    const openProbe = await runDotsProbe();
+    assert.equal(openProbe.targets.dotsView.profileSidePanel.open, true);
+    near(openProbe.targets.dotsView.profileSidePanel.rightInsetPx, 360, 1, 'Dots probe open profile rightInsetPx');
+    near(openProbe.targets.dotsView.profileSidePanel.conversationWidth, 920, 1, 'Dots probe open profile conversationWidth');
+    near(openProbe.targets.dotsView.profileSidePanel.composerCenterShiftPx, -180, 1.5, 'Dots probe open profile composerCenterShiftPx');
+    assert.equal(openProbe.targets.dotsView.profileSidePanel.composerClearsPanel, true);
+
+    await toggleChatGPTDotsProfilePanel(page, false);
+    const reclosedLeft = await page.locator(LIVE_SELECTORS.chatgpt.composer).evaluate(node => node.getBoundingClientRect().left);
+    near(reclosedLeft, beforePanel.composerLeft, 1, 'Dots closing profile panel restores composer horizontal position');
+
+    // 7. Restoring { enabled: false } cleanly returns the default ChatGPT fixture.
+    await applyChatGPTDotsView(page, { enabled: false });
+    const restored = await page.evaluate(s => ({
+      dotsNodes: document.querySelectorAll('.dots-workspace-layout, .dots-footer-container, .dots-profile-panel').length,
+      hasDefaultDock: Boolean(document.querySelector('#thread-bottom-container .composer-column > form[data-chatgpt-composer]')),
+      hasModelCapsule: Boolean(document.querySelector(s.model)),
+      hasAttachment: Boolean(document.querySelector(s.attachment)),
+      composerRect: document.querySelector(s.composer).getBoundingClientRect().toJSON()
+    }), LIVE_SELECTORS.chatgpt);
+    assert.equal(restored.dotsNodes, 0, 'Dots { enabled: false } leaves zero Dots nodes');
+    assert.equal(restored.hasDefaultDock, true, 'Dots { enabled: false } restores default #thread-bottom-container');
+    assert.equal(restored.hasModelCapsule, true, 'Dots { enabled: false } restores Model Capsule');
+    assert.equal(restored.hasAttachment, true, 'Dots { enabled: false } restores attachment header');
+    assert.deepEqual(restored.composerRect, originalComposerRect, 'Dots { enabled: false } restores default composer geometry');
+
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Dots view native baseline (@layer 0px border, 42px single-line, 78px sibling band, 3 opaque shells, flex scroller, profile shift & private probe)`);
+  });
+}
+
 /** Native baselines on the probe-derived fixtures, measured without the extension, plus probe privacy. */
 export async function checkLiveFixtureBaselines(suite) {
   const { engine, probeSource, artifacts } = suite;
@@ -827,4 +1526,6 @@ export async function checkLiveFixtureBaselines(suite) {
   }
   await checkChatGPTBottomVariantBaselines(suite);
   await checkChatGPTThreadFooterBaseline(suite);
+  await checkChatGPTWorkModelCapsuleBaseline(suite);
+  await checkChatGPTDotsViewBaseline(suite);
 }

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { controlGeometry } from './measure.mjs';
-import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig } from './live-fixtures.mjs';
+import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, applyChatGPTDotsView } from './live-fixtures.mjs';
 
 /** The element that visibly paints the Composer Surface card on each host. */
 const CARD = { chatgpt: '[data-composer-layout]', gemini: '.text-input-field' };
@@ -236,7 +236,7 @@ async function assertTwoRow(page, host, label) {
     const addNode = node.querySelector(sels.add);
     const modelNode = node.querySelector(sels.model);
     const before = modelNode ? getComputedStyle(modelNode, '::before') : null;
-    const tierNode = modelNode?.querySelector('.model-tier, .mode-tier') || (modelNode?.hasAttribute('data-selected-reasoning-effort') ? modelNode.querySelector('span') : null);
+    const tierNode = modelNode?.querySelector('.model-tier, .mode-tier, [data-reasoning-effort]:not([aria-hidden="true"])') || (modelNode?.hasAttribute('data-selected-reasoning-effort') ? modelNode.querySelector('span') : null);
     const trailingNode = node.querySelector(sels.trailing);
     const attachmentNode = node.querySelector(sels.attachment);
     const dictateNode = sels.dictate ? node.querySelector(sels.dictate) : null;
@@ -1020,6 +1020,8 @@ export async function checkTwoRowComposer(suite) {
   }
   await checkPositionalChatGPTGrid(suite);
   await checkWrappedChatGPTTrailing(suite);
+  await checkChatGPTWorkModelCapsule(suite);
+  await checkChatGPTDotsComposer(suite);
 }
 
 /**
@@ -1330,4 +1332,506 @@ async function checkWrappedChatGPTTrailing(suite) {
 
 function stripGeometry(snapshot) {
   return snapshot.map(({ tag, attrs, layout }) => ({ tag, attrs, layout }));
+}
+
+/**
+ * v0.4.6 #58: ChatGPT Work Mode dual-segment Model Capsule (primary model label + 9 stacked animated
+ * reasoning-effort slots). Verifies zero blurred-blob leakage across all 4 optical palettes, neutral
+ * primary label vs accented semibold active effort tier, clean effort switching without ghosting,
+ * read-only probe confirmation, and exact zero-residue restoration under every off switch.
+ */
+async function checkChatGPTWorkModelCapsule(suite) {
+  const { engine, probeSource } = suite;
+  const host = 'chatgpt';
+  const s = LIVE_SELECTORS.chatgpt;
+
+  await onLiveFixture(suite, host, { failure: 'chatgpt-work-model-capsule-failure', initial: { themeMode: 'dark' } }, async ({ page, errors }) => {
+    await applyChatGPTWorkModelCapsule(page, { enabled: true, modelName: 'GPT-6.2 Sol', effort: 'medium' });
+    await waitForShape(page, host, 'single-row', `${engine} chatgpt work native`);
+    const nativeSnapshot = await cardSnapshot(page, host, { geometry: true });
+    await rememberHostNodes(page);
+
+    const inspectWorkCapsule = () => page.evaluate(sel => {
+      const btn = document.querySelector(sel.model);
+      const labelEl = document.querySelector(sel.workModelLabel);
+      const slots = [...document.querySelectorAll(sel.workEffortSlots)];
+      const chevron = btn?.querySelector('svg:last-of-type');
+      const btnStyle = btn ? getComputedStyle(btn) : null;
+      const beforeStyle = btn ? getComputedStyle(btn, '::before') : null;
+      const labelStyle = labelEl ? getComputedStyle(labelEl) : null;
+      const chevronStyle = chevron ? getComputedStyle(chevron) : null;
+      const labelRect = labelEl?.getBoundingClientRect() || null;
+      return {
+        attr: btn?.getAttribute('data-op-model-capsule') || null,
+        selectedEffort: btn?.getAttribute('data-selected-reasoning-effort') || null,
+        baseColor: btnStyle?.color || null,
+        baseWeight: btnStyle?.fontWeight || null,
+        accent: beforeStyle?.backgroundColor || null,
+        chevron: chevronStyle ? { color: chevronStyle.color, opacity: chevronStyle.opacity } : null,
+        label: labelStyle ? {
+          text: labelEl.textContent.trim(),
+          color: labelStyle.color,
+          fontWeight: labelStyle.fontWeight,
+          fontSize: labelStyle.fontSize,
+          fontFamily: labelStyle.fontFamily,
+          opacity: labelStyle.opacity,
+          right: labelRect.right
+        } : null,
+        slots: slots.map(slot => {
+          const cs = getComputedStyle(slot);
+          const r = slot.getBoundingClientRect();
+          return {
+            key: slot.getAttribute('data-reasoning-effort'),
+            text: slot.textContent.trim(),
+            ariaHidden: slot.getAttribute('aria-hidden'),
+            opacity: cs.opacity,
+            filter: cs.filter || 'none',
+            color: cs.color,
+            fontWeight: cs.fontWeight,
+            left: r.left
+          };
+        })
+      };
+    }, s);
+
+    const assertWorkEffortVisuals = (state, expectedKey, expectedText, label) => {
+      assert.equal(state.attr, 'true', `${label}: Work Model Capsule carries data-op-model-capsule="true"`);
+      assert.equal(state.selectedEffort, expectedKey, `${label}: selected effort attribute matches ${expectedKey}`);
+      assert.equal(state.slots.length, 9, `${label}: all 9 host reasoning-effort slots remain intact`);
+      assert.ok(state.label, `${label}: primary model label element exists`);
+      assert.equal(state.label.text, 'GPT-6.2 Sol');
+      assert.equal(state.label.color, state.baseColor, `${label}: primary model name keeps neutral capsule foreground (--op-capsule-fg)`);
+      assert.notEqual(state.label.color, state.accent, `${label}: primary model name is NOT tinted accent`);
+      assert.equal(Number(state.label.fontWeight), 500, `${label}: primary model name stays medium weight (500, not 600; got ${state.label.fontWeight})`);
+      assert.equal(state.label.opacity, '1', `${label}: primary model name stays fully opaque`);
+      assert.equal(state.label.fontSize, '13.5px', `${label}: primary model name uses 13.5px capsule typography`);
+      assert.doesNotMatch(state.label.fontFamily || '', /monospace/i, `${label}: primary model name uses sans-serif UI font`);
+
+      const active = state.slots.filter(slot => slot.key === expectedKey);
+      const inactive = state.slots.filter(slot => slot.key !== expectedKey);
+      assert.equal(active.length, 1, `${label}: exactly 1 active slot (${expectedKey})`);
+      assert.equal(inactive.length, 8, `${label}: exactly 8 inactive slots`);
+
+      const current = active[0];
+      assert.equal(current.text, expectedText);
+      assert.equal(current.ariaHidden, null, `${label}: active slot (${expectedKey}) is not aria-hidden`);
+      assert.equal(parseFloat(current.opacity), 1, `${label}: active slot (${expectedKey}) computed opacity is 1 (got ${current.opacity})`);
+      assert.ok(current.filter === 'none' || current.filter === 'blur(0px)', `${label}: active slot (${expectedKey}) has zero blur (got ${current.filter})`);
+      assert.equal(current.color, state.accent, `${label}: active effort tier receives --op-accent`);
+      assert.notEqual(current.color, state.baseColor, `${label}: active effort tier accent differs from neutral model label`);
+      assert.equal(Number(current.fontWeight), 600, `${label}: active effort tier is semibold (600; got ${current.fontWeight})`);
+      assert.ok(state.label.right <= current.left + 0.5, `${label}: primary model label sits left of active effort without overlap (${state.label.right} vs ${current.left})`);
+
+      for (const slot of inactive) {
+        assert.equal(slot.ariaHidden, 'true', `${label}: inactive slot ${slot.key} keeps aria-hidden="true"`);
+        assert.equal(parseFloat(slot.opacity), 0, `${label}: inactive slot ${slot.key} stays strictly opacity 0 (no blurred blob; got ${slot.opacity})`);
+      }
+
+      assert.ok(state.chevron, `${label}: dropdown chevron exists`);
+      assert.notEqual(state.chevron.color, state.accent, `${label}: dropdown chevron stays neutral`);
+      assert.ok(parseFloat(state.chevron.opacity) <= 0.65, `${label}: resting chevron stays subdued (${state.chevron.opacity})`);
+    };
+
+    await injectExtension(page, suite);
+
+    for (const [theme, palette] of [['dark', 'obsidian'], ['dark', 'warm'], ['light', 'crystal'], ['light', 'alabaster']]) {
+      const label = `${engine} chatgpt work ${theme} (${palette})`;
+      const paletteKey = theme === 'dark' ? 'palette' : 'lightPreset';
+      await patchConfig(page, { themeMode: theme, [paletteKey]: palette });
+      await page.waitForFunction(([t, p]) =>
+        document.documentElement.getAttribute('data-op-scheme') === t &&
+        document.documentElement.getAttribute('data-op-effective-palette') === p,
+        [theme, palette]);
+      await waitForShape(page, host, 'two-row', label);
+      await assertTwoRow(page, host, label);
+      assertWorkEffortVisuals(await inspectWorkCapsule(), 'medium', 'Medium', label);
+      await assertHostNodesUnchanged(page, label);
+
+      if (palette === 'obsidian') {
+        const probe = await page.evaluate(src => (0, eval)(src), probeSource);
+        const sample = probe.targets.modelCapsule.samples[0];
+        assert.equal(sample.effortSlotCount, 9, `${label}: probe confirms 9 effort slots`);
+        assert.equal(sample.visibleSlotCount, 1, `${label}: probe confirms strictly 1 visible effort slot`);
+        assert.equal(sample.blurredVisibleSlotCount, 0, `${label}: probe confirms 0 visible blurred slots`);
+        assert.equal(sample.ariaHiddenSlotCount, 8, `${label}: probe confirms 8 aria-hidden slots`);
+        assert.equal(sample.isDualSegment, true, `${label}: probe confirms dual-segment capsule`);
+
+        for (const [effortKey, effortLabel] of [['high', 'High'], ['extra-high', 'Extra High'], ['none', 'None'], ['medium', 'Medium']]) {
+          await setChatGPTWorkReasoningEffort(page, effortKey);
+          assertWorkEffortVisuals(await inspectWorkCapsule(), effortKey, effortLabel, `${label} switch -> ${effortLabel}`);
+          await assertHostNodesUnchanged(page, `${label} switch -> ${effortLabel}`);
+        }
+      }
+
+      if (palette === 'obsidian' || palette === 'crystal') {
+        for (const [name, off, on] of [['composerRestyle off', { composerRestyle: false }, { composerRestyle: true }], ['Native Palette', { [paletteKey]: 'host' }, { [paletteKey]: palette }]]) {
+          await patchConfig(page, off);
+          await waitForShape(page, host, 'single-row', `${label} ${name}`);
+          assert.deepEqual(await cardSnapshot(page, host), stripGeometry(nativeSnapshot), `${label} ${name}: Work capsule & composer restore cleanly without residue`);
+          await patchConfig(page, on);
+          await waitForShape(page, host, 'two-row', `${label} ${name} back on`);
+          assertWorkEffortVisuals(await inspectWorkCapsule(), 'medium', 'Medium', `${label} ${name} back on`);
+        }
+      }
+    }
+
+    for (const [name, off, on] of [['site disabled', { enableChatGPT: false }, { enableChatGPT: true }], ['extension disabled', { enabled: false }, { enabled: true }]]) {
+      await patchConfig(page, off);
+      await waitForShape(page, host, 'single-row', `${engine} chatgpt work ${name}`);
+      assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt work ${name}: exact native Work capsule restored`);
+      await patchConfig(page, on);
+      await waitForShape(page, host, 'two-row', `${engine} chatgpt work ${name} re-enabled`);
+      assertWorkEffortVisuals(await inspectWorkCapsule(), 'medium', 'Medium', `${engine} chatgpt work ${name} re-enabled`);
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await waitForShape(page, host, 'single-row', `${engine} chatgpt work stopped`);
+    assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt work stopped: exact native Work capsule restored`);
+    await assertHostNodesUnchanged(page, `${engine} chatgpt work stopped`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Work Model Capsule: zero blurred blob across 4 palettes, neutral model label + accented semibold active effort, clean effort switching & exact restore`);
+  });
+}
+
+/**
+ * v0.4.6 #59: ChatGPT Dots compact single-line optical Composer Surface & CSS Cascade Level 5 @layer border restoration.
+ * Verifies 4-sided 1px solid border defeating host @layer components zero-border !important, focus accent border + 1px
+ * prismatic ::before rim, 4 palettes, 3 radius presets, single-line 3-column proportions & multi-line growth, enabled vs
+ * disabled Send hierarchy, zero DOM reparenting, keyboard/IME & + menu interaction, and exact zero-residue restoration.
+ */
+async function checkChatGPTDotsComposer(suite) {
+  const { engine, artifacts } = suite;
+  const host = 'chatgpt';
+  const s = LIVE_SELECTORS.chatgpt;
+  const palettes = [
+    ['dark', 'palette', 'obsidian'],
+    ['dark', 'palette', 'warm'],
+    ['light', 'lightPreset', 'crystal'],
+    ['light', 'lightPreset', 'alabaster']
+  ];
+
+  await onLiveFixture(suite, host, { failure: 'chatgpt-dots-composer-failure', initial: { themeMode: 'dark', palette: 'obsidian' } }, async ({ page, errors }) => {
+    await applyChatGPTDotsView(page, { enabled: true, profileOpen: false, sendDisabled: false });
+    const nativeSnapshot = await cardSnapshot(page, host, { geometry: true });
+    await rememberHostNodes(page);
+
+    // Install test-side host IME / Enter / Shift+Enter / + menu handlers without mutating composer DOM
+    await page.evaluate(sel => {
+      const editor = document.querySelector(sel.editor);
+      const add = document.querySelector(sel.add);
+      const state = window.__dotsComposerState = { sends: [], menuOpened: 0 };
+      const empty = [...editor.childNodes].map(n => [n, [...n.childNodes]]);
+      editor.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+        event.preventDefault();
+        state.sends.push(editor.innerText.replace(/\n+$/, ''));
+        for (const [node, children] of empty) node.replaceChildren(...children);
+        editor.replaceChildren(...empty.map(([node]) => node));
+      });
+      add.addEventListener('click', () => {
+        state.menuOpened++;
+        document.getElementById('dots-add-menu')?.remove();
+        const r = add.getBoundingClientRect();
+        const menu = document.createElement('div');
+        menu.id = 'dots-add-menu';
+        menu.setAttribute('role', 'menu');
+        menu.style.cssText = `position:fixed;left:${r.left}px;top:${r.top - 48}px;width:140px;height:40px;z-index:50`;
+        menu.innerHTML = '<button type="button" role="menuitem">Attach file</button>';
+        document.body.append(menu);
+      });
+    }, s);
+
+    await injectExtension(page, suite);
+    await page.waitForFunction(() => document.querySelector('[data-composer-layout]')?.getAttribute('data-op-composer-compact') === 'true');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    for (const [theme, key, palette] of palettes) {
+      const label = `${engine} chatgpt Dots composer ${palette}`;
+      await patchConfig(page, { themeMode: theme, [key]: palette, cornerStyle: 'balanced' });
+      await page.waitForFunction(([t, p]) =>
+        document.documentElement.getAttribute('data-op-scheme') === t &&
+        document.documentElement.getAttribute('data-op-effective-palette') === p,
+        [theme, palette]);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      const state = await page.locator(CARD.chatgpt).evaluate((card, sels) => {
+        const cs = getComputedStyle(card);
+        const grid = card.querySelector(sels.composerGrid);
+        const gcs = getComputedStyle(grid);
+        const add = card.querySelector(sels.add);
+        const editor = card.querySelector(sels.editor);
+        const dictate = card.querySelector(sels.dictate);
+        const send = card.querySelector(sels.send);
+        const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, centerY: r.top + r.height / 2 }; };
+        const read = (el, props) => Object.fromEntries(props.map(p => [p, getComputedStyle(el)[p]]));
+        return {
+          compactAttr: card.getAttribute('data-op-composer-compact'),
+          compactGridAttr: grid.getAttribute('data-op-composer-compact-grid'),
+          twoRowGridAttr: grid.getAttribute('data-op-composer-grid'),
+          card: {
+            rect: box(card),
+            bg: cs.backgroundColor,
+            bgImage: cs.backgroundImage,
+            backdrop: cs.backdropFilter || cs.webkitBackdropFilter || 'none',
+            borders: [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth],
+            borderStyles: [cs.borderTopStyle, cs.borderRightStyle, cs.borderBottomStyle, cs.borderLeftStyle],
+            borderColor: cs.borderTopColor,
+            radius: cs.borderRadius,
+            shadow: cs.boxShadow,
+            outline: cs.outlineStyle
+          },
+          gridColumnsCount: gcs.gridTemplateColumns.trim().split(/\s+/).length,
+          add: { rect: box(add), ...read(add, ['backgroundColor', 'borderTopWidth', 'borderTopColor', 'boxShadow', 'borderRadius', 'width', 'height', 'color']) },
+          editor: { rect: box(editor) },
+          dictate: { rect: box(dictate), primaryAttr: dictate.getAttribute('data-op-composer-primary-action'), ...read(dictate, ['backgroundColor', 'borderTopColor', 'width', 'height', 'color']) },
+          send: { rect: box(send), primaryAttr: send.getAttribute('data-op-composer-primary-action'), ...read(send, ['backgroundColor', 'backgroundImage', 'borderRadius', 'width', 'height', 'color']) }
+        };
+      }, s);
+
+      assert.equal(state.compactAttr, 'true', `${label}: marked data-op-composer-compact`);
+      assert.equal(state.compactGridAttr, 'true', `${label}: grid marked data-op-composer-compact-grid`);
+      assert.equal(state.twoRowGridAttr, null, `${label}: skips two-row data-op-composer-grid`);
+      assert.equal(state.gridColumnsCount, 3, `${label}: preserves 3-column single-line grid`);
+      assert.deepEqual(state.card.borders, ['1px', '1px', '1px', '1px'], `${label}: @layer restores 1px borders on all four sides`);
+      assert.deepEqual(state.card.borderStyles, ['solid', 'solid', 'solid', 'solid'], `${label}: @layer restores solid borders on all four sides`);
+      const bg = parseRgba(state.card.bg);
+      assert.ok(bg && bg.a >= 0.95, `${label}: opaque optical surface (${state.card.bg})`);
+      assert.match(state.card.bgImage, /linear-gradient\(/, `${label}: top sheen gradient present`);
+      assert.equal(state.card.backdrop, 'none', `${label}: no backdrop-filter`);
+      assert.equal(state.card.outline, 'none', `${label}: no duplicate outline`);
+      assert.equal(state.card.radius, '12px', `${label}: balanced 12px optical radius`);
+      assert.match(state.card.shadow, /inset/, `${label}: top inset specular highlight present`);
+
+      // Single-line proportions: comfortable height (44-58px, NOT ~92px two-row void), all controls on one row left-to-right.
+      assert.ok(state.card.rect.height >= 42 && state.card.rect.height <= 60, `${label}: single-line compact height in 42-60px (got ${state.card.rect.height}px)`);
+      assert.ok(Math.abs(state.add.rect.centerY - state.editor.rect.centerY) <= 4, `${label}: + aligns vertically with editor`);
+      assert.ok(Math.abs(state.dictate.rect.centerY - state.editor.rect.centerY) <= 4, `${label}: dictate aligns vertically with editor`);
+      assert.ok(Math.abs(state.send.rect.centerY - state.editor.rect.centerY) <= 4, `${label}: send aligns vertically with editor`);
+      assert.ok(state.add.rect.right <= state.editor.rect.left + 1 && state.editor.rect.right <= state.dictate.rect.left + 1 && state.dictate.rect.right <= state.send.rect.left + 1, `${label}: horizontal order is + | editor | dictate | send`);
+
+      // Control hierarchy: + elevated neutral 30x30, Dictate ghost 30x30, Send solid 32x32 >= 4.5:1
+      assert.ok(Math.abs(state.add.rect.width - 30) <= 1 && Math.abs(state.add.rect.height - 30) <= 1, `${label}: + is 30x30 circle`);
+      assert.equal(state.add.borderTopWidth, '1px', `${label}: + has 1px elevated border`);
+      assertNeutralColor(state.add.backgroundColor, `${label}: + neutral fill`);
+      assert.equal(state.dictate.primaryAttr, null, `${label}: dictate never marked primary action`);
+      assert.equal(state.dictate.backgroundColor, 'rgba(0, 0, 0, 0)', `${label}: dictate is transparent ghost button`);
+      assert.equal(state.send.primaryAttr, 'true', `${label}: send marked primary action`);
+      assert.ok(Math.abs(state.send.rect.width - 32) <= 1 && Math.abs(state.send.rect.height - 32) <= 1, `${label}: send is 32x32 circle`);
+      assert.ok(contrastRatio(state.send.color, state.send.backgroundColor) >= 4.5, `${label}: enabled send contrast >= 4.5:1`);
+
+      // Disabled send state -> subdued low-opacity neutral circle
+      await page.evaluate(sel => { document.querySelector(sel).disabled = true; }, s.send);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const dis = await page.locator(s.send).evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, img: getComputedStyle(el).backgroundImage }));
+      assert.notEqual(dis.bg, state.send.backgroundColor, `${label}: disabled send differs from enabled send`);
+      assert.equal(dis.img, 'none', `${label}: disabled send drops sheen`);
+      await page.evaluate(sel => { document.querySelector(sel).disabled = false; }, s.send);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      await assertHostNodesUnchanged(page, label);
+
+      if (palette === 'obsidian' || palette === 'crystal') {
+        // 3 radius presets: sharp (6px), balanced (12px), soft (16px)
+        for (const [preset, expectedRadius] of [['sharp', '6px'], ['soft', '16px'], ['balanced', '12px']]) {
+          await patchConfig(page, { cornerStyle: preset });
+          await page.waitForFunction(p => document.documentElement.getAttribute('data-op-corners') === p, preset);
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const r = await page.locator(CARD.chatgpt).evaluate(el => getComputedStyle(el).borderRadius);
+          assert.equal(r, expectedRadius, `${label} corners=${preset}: card borderRadius is ${expectedRadius}`);
+        }
+        // Focus accent border + 1px prismatic ::before rim (with motion enabled)
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await patchConfig(page, { motionLevel: 'subtle', composerGlow: true });
+        await page.waitForFunction(() => document.documentElement.getAttribute('data-op-motion') === 'subtle' && document.documentElement.getAttribute('data-op-composer-glow') === 'true');
+        await page.evaluate(() => document.activeElement?.blur?.());
+        await page.mouse.move(2, 2);
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const resting = await page.locator(CARD.chatgpt).evaluate(el => ({
+          borderColor: getComputedStyle(el).borderTopColor,
+          beforeContent: getComputedStyle(el, '::before').content
+        }));
+        assert.equal(resting.beforeContent, 'none', `${label}: resting Dots composer shows no prismatic rim`);
+        await page.locator(s.editor).click();
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const focused = await page.locator(CARD.chatgpt).evaluate(el => {
+          const cs = getComputedStyle(el);
+          const bf = getComputedStyle(el, '::before');
+          return {
+            borderWidth: cs.borderTopWidth,
+            borderStyle: cs.borderTopStyle,
+            borderColor: cs.borderTopColor,
+            beforeContent: bf.content,
+            beforeOpacity: bf.opacity,
+            beforeBg: bf.backgroundImage
+          };
+        });
+        assert.equal(focused.borderWidth, '1px', `${label}: focused border stays 1px`);
+        assert.equal(focused.borderStyle, 'solid', `${label}: focused border stays solid`);
+        assert.notEqual(focused.borderColor, resting.borderColor, `${label}: :focus-within shifts border color to accent mix`);
+        assert.equal(focused.beforeContent, '""', `${label}: focused Dots composer renders 1px prismatic ::before rim`);
+        assert.equal(focused.beforeOpacity, '1', `${label}: focused prismatic rim opacity is 1`);
+        assert.match(focused.beforeBg, /linear-gradient\(/, `${label}: focused prismatic rim paints spectrum gradient`);
+        await page.evaluate(() => document.activeElement?.blur?.());
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await patchConfig(page, { motionLevel: 'off' });
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+        if (palette === 'obsidian') {
+          // Multi-line growth + IME / Shift+Enter / Enter + `+` menu interaction
+          const singleH = await page.locator(CARD.chatgpt).evaluate(el => el.getBoundingClientRect().height);
+          await page.locator(s.editor).click();
+          await page.keyboard.type('First line');
+          await page.keyboard.press('Shift+Enter');
+          await page.keyboard.type('Second line');
+          await page.keyboard.press('Shift+Enter');
+          await page.keyboard.type('Third line');
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const multiH = await page.locator(CARD.chatgpt).evaluate(el => el.getBoundingClientRect().height);
+          assert.ok(multiH >= singleH + 30, `${label}: multi-line input grows card smoothly (${singleH}px -> ${multiH}px)`);
+          // IME composing Enter must NOT send
+          await page.locator(s.editor).evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+          assert.equal(await page.evaluate(() => window.__dotsComposerState.sends.length), 0, `${label}: IME composing Enter does not submit`);
+          await page.keyboard.press('Enter');
+          const sends = await page.evaluate(() => window.__dotsComposerState.sends);
+          assert.equal(sends.length, 1, `${label}: Enter submits multi-line prompt`);
+          assert.ok(sends[0].includes('First line') && sends[0].includes('Third line'), `${label}: submitted prompt preserves all lines`);
+          // + menu interaction
+          await page.locator(s.add).click();
+          const menuOk = await page.evaluate(() => ({ count: window.__dotsComposerState.menuOpened, visible: Boolean(document.getElementById('dots-add-menu')) }));
+          assert.deepEqual(menuOk, { count: 1, visible: true }, `${label}: + trigger opens menu cleanly`);
+          await page.evaluate(() => document.getElementById('dots-add-menu')?.remove());
+          await page.evaluate(() => document.activeElement?.blur?.());
+          if (engine === 'chromium' && artifacts) {
+            await page.locator(CARD.chatgpt).screenshot({ path: path.join(artifacts, `${engine}-chatgpt-dots-composer.png`), caret: 'initial' });
+          }
+
+          // Pasted attachment inside Dots compact grid (both named-area and unnamed grids) must span full width above the 3-column single-line row without reparenting.
+          for (const unnamedGrid of [false, true]) {
+            const attLabel = `${label} pasted-attachment (${unnamedGrid ? 'unnamed-grid' : 'named-grid'})`;
+            await page.evaluate(({ cardSel, gridSel, unnamed }) => {
+              const card = document.querySelector(cardSel);
+              const grid = card.querySelector(gridSel);
+              if (unnamed) {
+                const st = document.createElement('style');
+                st.id = 'dots-unnamed-grid-override';
+                st.textContent = '.dots-footer-container [class*="composerGrid"]{grid-template-areas:none !important}.dots-footer-container .composer-leading,.dots-footer-container .composer-primary,.dots-footer-container .composer-trailing{grid-area:auto !important}';
+                document.head.append(st);
+              }
+              const row = document.createElement('div');
+              row.id = 'dots-pasted-attachments';
+              row.style.cssText = 'display:flex;gap:8px;padding:2px 0';
+              const tile = document.createElement('div');
+              tile.className = 'file-tile_p4wt';
+              tile.setAttribute('data-testid', 'file-attachment');
+              tile.innerHTML = '<span>synthetic-architecture-diagram-v046.png</span><button type="button" aria-label="Remove file">×</button>';
+              row.append(tile);
+              grid.prepend(row);
+              window.__dotsGridChildrenBefore = [...grid.children];
+              window.ObsidianPrismRuntime?.refresh?.();
+            }, { cardSel: CARD.chatgpt, gridSel: s.composerGrid, unnamed: unnamedGrid });
+            await page.waitForFunction(unnamed => {
+              const tile = document.querySelector('#dots-pasted-attachments [data-testid="file-attachment"]');
+              const primaryOk = !unnamed || Boolean(document.querySelector('[data-op-composer-compact-grid="true"] > [data-op-composer-primary="true"]'));
+              return tile?.getAttribute('data-op-composer-attachment') === 'true' && primaryOk;
+            }, unnamedGrid);
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+            const attState = await page.locator(CARD.chatgpt).evaluate((card, sels) => {
+              const grid = card.querySelector(sels.composerGrid);
+              const row = grid.querySelector('#dots-pasted-attachments');
+              const tile = row.querySelector('[data-testid="file-attachment"]');
+              const add = card.querySelector(sels.add);
+              const editor = card.querySelector(sels.editor);
+              const dictate = card.querySelector(sels.dictate);
+              const send = card.querySelector(sels.send);
+              const box = el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, centerY: r.top + r.height / 2 }; };
+              const nowChildren = [...grid.children];
+              const sameOrder = nowChildren.length === window.__dotsGridChildrenBefore.length &&
+                nowChildren.every((el, idx) => el === window.__dotsGridChildrenBefore[idx] && el.parentElement === grid);
+              return {
+                compactAttr: card.getAttribute('data-op-composer-compact'),
+                compactGridAttr: grid.getAttribute('data-op-composer-compact-grid'),
+                twoRowGridAttr: grid.getAttribute('data-op-composer-grid'),
+                sameOrder,
+                grid: box(grid),
+                row: box(row),
+                tile: box(tile),
+                add: box(add),
+                editor: box(editor),
+                dictate: box(dictate),
+                send: box(send)
+              };
+            }, s);
+
+            assert.equal(attState.compactAttr, 'true', `${attLabel}: stays data-op-composer-compact`);
+            assert.equal(attState.compactGridAttr, 'true', `${attLabel}: stays data-op-composer-compact-grid`);
+            assert.equal(attState.twoRowGridAttr, null, `${attLabel}: never switches to two-row grid`);
+            assert.equal(attState.sameOrder, true, `${attLabel}: zero DOM reparenting (ADR-0002)`);
+            assert.ok(Math.abs(attState.row.left - attState.grid.left) <= 2 && Math.abs(attState.row.right - attState.grid.right) <= 2 && Math.abs(attState.row.width - attState.grid.width) <= 2,
+              `${attLabel}: attachment row spans full grid width (${attState.row.width}px vs grid ${attState.grid.width}px)`);
+            assert.ok(attState.row.bottom <= attState.editor.top + 1 && attState.row.bottom <= attState.add.top + 1,
+              `${attLabel}: attachment row sits cleanly above single-line editor row`);
+            assert.ok(attState.editor.left - attState.add.right >= 4 && attState.editor.left - attState.add.right <= 14,
+              `${attLabel}: column 1 stays compact around + (gap ${attState.editor.left - attState.add.right}px, not blown out by ${attState.tile.width}px attachment)`);
+            assert.ok(Math.abs(attState.add.centerY - attState.editor.centerY) <= 4 && Math.abs(attState.dictate.centerY - attState.editor.centerY) <= 4 && Math.abs(attState.send.centerY - attState.editor.centerY) <= 4,
+              `${attLabel}: 3-column controls remain vertically aligned on one row`);
+            assert.ok(attState.add.right <= attState.editor.left + 1 && attState.editor.right <= attState.dictate.left + 1 && attState.dictate.right <= attState.send.left + 1,
+              `${attLabel}: horizontal order stays + | editor | dictate | send`);
+
+            await page.evaluate(() => {
+              document.getElementById('dots-pasted-attachments')?.remove();
+              document.getElementById('dots-unnamed-grid-override')?.remove();
+              delete window.__dotsGridChildrenBefore;
+              window.ObsidianPrismRuntime?.refresh?.();
+            });
+            if (unnamedGrid) {
+              await patchConfig(page, { composerRestyle: false });
+              await page.waitForFunction(() => !document.querySelector('[data-op-composer-primary="true"]'));
+              await patchConfig(page, { composerRestyle: true });
+              await page.waitForFunction(() => document.querySelector('[data-composer-layout]')?.getAttribute('data-op-composer-compact') === 'true');
+            }
+            await page.waitForFunction(() => !document.querySelector('[data-op-composer-attachment="true"]'));
+            await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          }
+        }
+      }
+    }
+
+    // Complete zero-residue restoration across composerRestyle: false, Native Palette, site disable, extension disable, and stop()
+    await patchConfig(page, { themeMode: 'dark', palette: 'obsidian', cornerStyle: 'balanced', composerRestyle: true });
+    await page.waitForFunction(() => document.querySelector('[data-composer-layout]')?.getAttribute('data-op-composer-compact') === 'true');
+    for (const [name, off, on] of [
+      ['composerRestyle off', { composerRestyle: false }, { composerRestyle: true }],
+      ['Native Palette', { palette: 'host' }, { palette: 'obsidian' }],
+      ['site disabled', { enableChatGPT: false }, { enableChatGPT: true }],
+      ['extension disabled', { enabled: false }, { enabled: true }]
+    ]) {
+      await patchConfig(page, off);
+      await page.waitForFunction(() => !document.querySelector('[data-composer-layout]')?.hasAttribute('data-op-composer-compact'));
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const restored = await page.locator(CARD.chatgpt).evaluate(el => {
+        const cs = getComputedStyle(el);
+        return { borderTop: cs.borderTopWidth, borderStyle: cs.borderTopStyle, height: Math.round(el.getBoundingClientRect().height) };
+      });
+      assert.equal(restored.borderTop, '0px', `${engine} chatgpt Dots ${name}: host @layer 0px border restores`);
+      assert.equal(restored.borderStyle, 'none', `${engine} chatgpt Dots ${name}: host @layer none border style restores`);
+      assert.ok(Math.abs(restored.height - 42) <= 2, `${engine} chatgpt Dots ${name}: native 42px single-line height restores (got ${restored.height}px)`);
+      if (name === 'composerRestyle off') {
+        assert.deepEqual(await cardSnapshot(page, host), stripGeometry(nativeSnapshot), `${engine} chatgpt Dots ${name}: native grid/attrs restored without residue`);
+      } else {
+        assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt Dots ${name}: native card restored exactly`);
+      }
+      await patchConfig(page, on);
+      await page.waitForFunction(() => document.querySelector('[data-composer-layout]')?.getAttribute('data-op-composer-compact') === 'true');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await page.waitForFunction(() => !document.querySelector('[data-composer-layout]')?.hasAttribute('data-op-composer-compact'));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt Dots stop(): native card restored exactly`);
+    await assertHostNodesUnchanged(page, `${engine} chatgpt Dots stop()`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Dots compact single-line Composer Surface: @layer 1px borders, focus+rim, 4 palettes, 3 radii, multi-line/IME/+ menu, zero DOM reparenting & reversible`);
+  });
 }

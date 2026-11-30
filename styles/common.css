@@ -1,6 +1,20 @@
 /* Obsidian Prism Web — shared host bridge and owned controls.
- * Adapted from RMvdesi/obsidian-prism. Modified 2026-11-26. GPL-3.0-only.
+ * Adapted from RMvdesi/obsidian-prism. Modified 2026-11-30. GPL-3.0-only.
  * No document-wide animation reset, text wrapping, remote fonts, or page blur. */
+
+/* v0.4.6 #59: Early named layer declared before host @layer components so !important
+ * four-sided borders win under CSS Cascade Level 5 in both Chromium and Firefox. */
+@layer op-composer-border {
+  html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"],
+  html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) :where(#composer-background) {
+    border-width: 1px !important;
+    border-style: solid !important;
+    border-color: var(--op-composer-border) !important;
+  }
+  html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"]:focus-within {
+    border-color: color-mix(in srgb, var(--op-accent) 38%, var(--op-composer-border)) !important;
+  }
+}
 
 /* Theme bridges live on recognized surfaces, never on the entire html/body.
  * This lets the sidebar and composer return to native styling independently. */
@@ -566,6 +580,7 @@ html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) .native-com
 html[data-op-enabled="true"][data-op-home="false"]:not([data-op-effective-palette="host"]) [data-op-thread-scroller="true"]::after {
   content: "" !important;
   display: block !important;
+  flex-shrink: 0 !important;
   height: var(--op-dock-clearance, 0px) !important;
   pointer-events: none !important;
 }
@@ -820,13 +835,11 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   font-variant-numeric: inherit !important;
   white-space: nowrap !important;
 }
-html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :where(span, div, p):not(.model-tier, .mode-tier, .mat-icon, .material-icons, .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .google-symbols, [fonticon]) {
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :where(span, div, p):not(.model-tier, .mode-tier, [data-reasoning-effort], .mat-icon, .material-icons, .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .google-symbols, [fonticon]) {
   color: inherit !important;
   font-weight: inherit !important;
-  opacity: 1 !important;
 }
-html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :is(.model-tier, .mode-tier),
-html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"][data-selected-reasoning-effort] > span:not(:has(svg, mat-icon, .mat-icon)) {
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :is(.model-tier, .mode-tier):not([aria-hidden="true"]):not([data-reasoning-effort]) {
   color: var(--op-accent) !important;
   font-weight: 600 !important;
   opacity: 1 !important;
@@ -849,7 +862,7 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   color: var(--op-composer-icon) !important;
   transition: opacity .14s ease, color .14s ease;
 }
-html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] > span[aria-hidden="true"]:last-child {
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] > span[aria-hidden="true"]:last-child:not([data-reasoning-effort]) {
   margin-inline-start: 1px !important;
   opacity: 0.56 !important;
   color: var(--op-composer-icon) !important;
@@ -863,7 +876,7 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   color: var(--op-fg) !important;
 }
 html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"]:is(:hover, [aria-expanded="true"]) :is(svg, mat-icon, .mat-icon):last-of-type,
-html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"]:is(:hover, [aria-expanded="true"]) > span[aria-hidden="true"]:last-child {
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"]:is(:hover, [aria-expanded="true"]) > span[aria-hidden="true"]:last-child:not([data-reasoning-effort]) {
   opacity: 0.92 !important;
   color: var(--op-fg) !important;
 }
@@ -1086,6 +1099,72 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   flex-basis: auto !important;
   width: auto !important;
   max-width: min(260px, 52%) !important;
+}
+/* v0.4.6 #59: Dots compact single-line optical Composer Surface (no Model Capsule, zero DOM reparenting). */
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"][data-op-composer-compact="true"] {
+  padding: 7px 10px !important;
+  min-height: 0 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"][data-op-composer-compact="true"] :is(textarea, [contenteditable="true"], .ql-editor, #prompt-textarea) {
+  min-height: 32px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+  line-height: 1.45 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] {
+  grid-template-columns: auto minmax(0, 1fr) auto !important;
+  grid-template-areas: "leading primary trailing" !important;
+  align-items: end !important;
+  column-gap: 8px !important;
+  row-gap: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  min-height: 0 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"]:has([data-op-composer-attachment="true"]) {
+  grid-template-areas: "header header header" "leading primary trailing" !important;
+  row-gap: 6px !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-attachment="true"],
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > :has([data-op-composer-attachment="true"]):not([data-op-composer-leading="true"], [data-op-composer-primary="true"], [data-op-composer-trailing="true"]):not(:has(textarea, [contenteditable="true"], .ql-editor)) {
+  grid-area: header !important;
+  grid-column: 1 / -1 !important;
+  min-width: 0 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-leading="true"] {
+  grid-area: leading !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-primary="true"] {
+  grid-area: primary !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-trailing="true"] {
+  grid-area: trailing !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > :has(:is(textarea, [contenteditable="true"], .ql-editor)) {
+  min-width: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  min-height: 0 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > :is([data-op-composer-leading="true"], .composer-leading, :has([data-op-composer-add="true"])),
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > :is([data-op-composer-trailing="true"], .composer-trailing, [data-op-composer-toolbar="true"], :has([data-op-composer-toolbar="true"])) {
+  display: flex !important;
+  align-items: center !important;
+  min-height: 32px !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact="true"] [data-op-composer-toolbar="true"] {
+  width: auto !important;
+  justify-self: end !important;
+  flex: 0 0 auto !important;
+  gap: 6px !important;
 }
 
 /* === v0.3.1 #20 conversation heading typography === */

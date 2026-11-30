@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { onLiveFixture, injectExtension, patchConfig, settle, applyChatGPTThreadFooter, LIVE_SELECTORS } from './live-fixtures.mjs';
+import { onLiveFixture, injectExtension, patchConfig, settle, applyChatGPTThreadFooter, applyChatGPTDotsView, toggleChatGPTDotsProfilePanel, LIVE_SELECTORS } from './live-fixtures.mjs';
 
 const VIEWPORTS = [
   { width: 1707, height: 900 },
@@ -200,11 +200,11 @@ async function assertPopoverInsideViewport(page, label) {
 }
 
 const RUNTIME_SURFACE_ATTRS = [
-  'data-op-main-surface', 'data-op-thread-column', 'data-op-composer-column', 'data-op-code-surface',
+  'data-op-main-surface', 'data-op-thread-column', 'data-op-composer-column', 'data-op-canvas-shell', 'data-op-side-panel', 'data-op-code-surface',
   'data-op-code-header', 'data-op-code-icon-fill', 'data-op-code-icon-stroke',
   'data-op-composer-dock', 'data-op-thread-footer', 'data-op-composer-overlaid', 'data-op-thread-overlaid', 'data-op-composer-scrim', 'data-op-thread-scroller', 'data-op-scroller-fade',
   'data-op-composer-empty-sibling', 'data-op-composer-disclaimer', 'data-op-thread-spacer',
-  'data-op-composer-surface', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
+  'data-op-composer-surface', 'data-op-composer-compact', 'data-op-composer-compact-grid', 'data-op-composer-grid', 'data-op-composer-header-empty', 'data-op-composer-leading', 'data-op-composer-primary',
   'data-op-composer-trailing', 'data-op-composer-toolbar', 'data-op-composer-add', 'data-op-model-capsule',
   'data-op-model-capsule-item', 'data-op-composer-primary-action', 'data-op-composer-attachment',
   'data-op-composer-chip', 'data-op-composer-backdrop', 'data-op-sidebar-surface', 'data-op-sidebar-active', 'data-op-sidebar-active-tile'
@@ -472,5 +472,105 @@ export async function checkBottomDock(suite) {
     assert.ok(Math.abs(stoppedGap - nativeBottomGap) <= 1, `${engine} chatgpt thread-footer: stop() restores native gap (${stoppedGap} vs ${nativeBottomGap})`);
     assert.deepEqual(errors, []);
     console.log(`PASS ${engine} chatgpt thread-footer bottom dock: lowered 5-10px gap, zero-overlap & clickable across 1280x900/820x900/820x500 x standard/wide/full, clean teardown`);
+  });
+
+  // v0.4.6 #59: ChatGPT Dots Bottom Dock avoidance with right profile side panel closed & open.
+  await onLiveFixture(suite, 'chatgpt', { failure: 'chatgpt-dots-bottom-dock-failure', colorScheme: 'dark' }, async ({ page, errors }) => {
+    const s = LIVE_SELECTORS.chatgpt;
+    await applyChatGPTDotsView(page, { enabled: true, profileOpen: false });
+    const nativeBottomGap = await page.evaluate(sel => Math.round((window.innerHeight - document.querySelector(sel).getBoundingClientRect().bottom) * 10) / 10, COMPOSER_CARD.chatgpt);
+    await injectExtension(page, suite, { waitFor: '#op-bottom-dock' });
+    await settle(page);
+
+    for (const profileOpen of [false, true]) {
+      await toggleChatGPTDotsProfilePanel(page, profileOpen);
+      for (const viewport of [{ width: 1707, height: 900 }, { width: 1280, height: 900 }, { width: 820, height: 900 }]) {
+        await page.setViewportSize(viewport);
+        await settle(page);
+        for (const preset of PRESETS) {
+          await patchConfig(page, { contentWidth: preset });
+          await page.waitForFunction(value => document.documentElement.getAttribute('data-op-content-width') === value, preset);
+          await settle(page);
+          const label = `${engine} chatgpt Dots dock panel=${profileOpen ? 'open' : 'closed'} ${viewport.width}x${viewport.height} ${preset}`;
+          const geom = await page.evaluate(({ cardSel, cornerSel, panelSel, dictateSel, sendSel }) => {
+            const box = node => {
+              if (!node) return null;
+              const r = node.getBoundingClientRect();
+              return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+            };
+            const hitOk = node => {
+              if (!node) return false;
+              const r = node.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return Boolean(hit && (hit === node || node.contains(hit)));
+            };
+            const hitCheck = node => {
+              if (!node) return { rect: null, hit: true, blockedByDock: false };
+              const r = node.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return {
+                rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+                hit: Boolean(hit && (hit === node || node.contains(hit))),
+                blockedByDock: Boolean(hit && dock && (hit === dock || dock.contains(hit)))
+              };
+            };
+            const dock = document.querySelector('#op-bottom-dock');
+            const panelEl = document.querySelector(panelSel);
+            const panelVisible = Boolean(panelEl && !panelEl.hidden && getComputedStyle(panelEl).display !== 'none');
+            const composer = document.querySelector(cardSel);
+            return {
+              vw: document.documentElement.clientWidth || window.innerWidth,
+              vh: document.documentElement.clientHeight || window.innerHeight,
+              dock: box(dock),
+              panel: panelVisible ? box(panelEl) : null,
+              composer: box(composer),
+              corner: box(document.querySelector(cornerSel)),
+              rail: box(document.querySelector('#op-rail-root')),
+              dictate: hitCheck(document.querySelector(dictateSel)),
+              send: hitCheck(document.querySelector(sendSel)),
+              widthBtnHit: hitOk(dock?.querySelector('.op-width-toggle')),
+              vialBtnHit: hitOk(dock?.querySelector('.op-vial-pill'))
+            };
+          }, { cardSel: COMPOSER_CARD.chatgpt, cornerSel: s.cornerFloat, panelSel: s.dotsProfilePanel, dictateSel: s.dictate, sendSel: s.send });
+
+          assert.ok(geom.dock, `${label}: #op-bottom-dock exists`);
+          assert.ok(geom.dock.left >= 7.5 && geom.dock.right <= geom.vw - 7.5 && geom.dock.top >= 7.5 && geom.dock.bottom <= geom.vh - 7.5, `${label}: dock inside viewport`);
+          const gap = Math.round((geom.vh - geom.composer.bottom) * 10) / 10;
+          assert.ok(gap >= 5 && gap <= 10, `${label}: Dots composer bottomGap in 5-10px (got ${gap}px)`);
+          assert.equal(rectsOverlap(geom.dock, geom.composer, 0), false, `${label}: dock does not overlap composer`);
+          assert.equal(rectsOverlap(geom.dock, geom.corner, 0), false, `${label}: dock does not overlap corner float`);
+          if (geom.rail) assert.equal(rectsOverlap(geom.dock, geom.rail, 0), false, `${label}: dock does not overlap Conversation Rail`);
+          if (geom.panel) {
+            assert.equal(rectsOverlap(geom.dock, geom.panel, 0), false, `${label}: dock (${JSON.stringify(geom.dock)}) does not overlap open profile panel (${JSON.stringify(geom.panel)})`);
+            assert.equal(rectsOverlap(geom.composer, geom.panel, 0), false, `${label}: composer does not overlap open profile panel`);
+          }
+          for (const [ctrlName, entry] of [['Dictate', geom.dictate], ['Send', geom.send]]) {
+            assert.equal(entry.blockedByDock, false, `${label}: #op-bottom-dock must not intercept ${ctrlName}`);
+            if (entry.rect && !rectsOverlap(entry.rect, geom.corner, 0)) {
+              assert.equal(entry.hit, true, `${label}: ${ctrlName} clickable`);
+            }
+          }
+          assert.equal(geom.widthBtnHit, true, `${label}: width toggle clickable`);
+          assert.equal(geom.vialBtnHit, true, `${label}: vial pill clickable`);
+          if (preset === 'full') await assertPopoverInsideViewport(page, label);
+        }
+      }
+    }
+
+    await toggleChatGPTDotsProfilePanel(page, false);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await patchConfig(page, { enabled: false }, () => !document.documentElement.hasAttribute('data-op-enabled'));
+    await settle(page);
+    await assertNoRuntimeResidue(page, `${engine} chatgpt Dots disable`);
+    const disabledGap = await page.evaluate(sel => Math.round((window.innerHeight - document.querySelector(sel).getBoundingClientRect().bottom) * 10) / 10, COMPOSER_CARD.chatgpt);
+    assert.ok(Math.abs(disabledGap - nativeBottomGap) <= 1, `${engine} chatgpt Dots: disable restores native gap (${disabledGap} vs ${nativeBottomGap})`);
+
+    await patchConfig(page, { enabled: true, contentWidth: 'full' }, () => document.querySelector('#op-bottom-dock'));
+    await settle(page);
+    await page.evaluate(() => window.ObsidianPrismRuntime.stop());
+    await settle(page);
+    await assertNoRuntimeResidue(page, `${engine} chatgpt Dots stop()`);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Dots bottom dock: zero-overlap across profile closed/open x 1707/1280/820 x standard/wide/full, 5-10px gap & clean teardown`);
   });
 }

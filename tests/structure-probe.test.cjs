@@ -24,6 +24,56 @@ test('structure probe is a syntactically valid developer tool outside every rele
   for (const manifest of manifests) assert.equal(manifest.includes('structure-probe'), false, 'no manifest references the probe');
 });
 
+function readZipEntryNames(buffer) {
+  let eocd = -1;
+  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  assert.ok(eocd >= 0, 'valid ZIP End of Central Directory record');
+  const count = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  const names = [];
+  for (let idx = 0; idx < count; idx++) {
+    assert.equal(buffer.readUInt32LE(offset), 0x02014b50, `valid central directory entry #${idx}`);
+    const nameLen = buffer.readUInt16LE(offset + 28);
+    const extraLen = buffer.readUInt16LE(offset + 30);
+    const commentLen = buffer.readUInt16LE(offset + 32);
+    names.push(buffer.subarray(offset + 46, offset + 46 + nameLen).toString('utf8'));
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+  return names;
+}
+
+test('structure probe stays excluded from built Chrome and Firefox release ZIPs', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const zips = ['chrome', 'firefox'].map(browser => ({
+    browser,
+    file: path.join(ROOT, 'dist', `obsidian-prism-web-${pkg.version}-${browser}.zip`)
+  }));
+  if (zips.some(item => !fs.existsSync(item.file))) {
+    const candidates = [process.env.PYTHON, process.platform === 'win32' ? 'python' : 'python3', 'python3', 'python'].filter(Boolean);
+    let built = false;
+    let lastError = '';
+    for (const cmd of [...new Set(candidates)]) {
+      const run = spawnSync(cmd, [path.join(ROOT, 'scripts/build.py')], { cwd: ROOT, encoding: 'utf8' });
+      if (run.status === 0) { built = true; break; }
+      lastError = run.stderr || run.error?.message || String(run.status);
+    }
+    assert.ok(built, `scripts/build.py builds Chrome and Firefox release ZIPs (${lastError})`);
+  }
+  for (const { browser, file } of zips) {
+    assert.ok(fs.existsSync(file), `${browser} release ZIP exists at ${path.relative(ROOT, file)}`);
+    const entries = readZipEntryNames(fs.readFileSync(file));
+    assert.ok(entries.includes('manifest.json'), `${browser} ZIP contains manifest.json`);
+    assert.ok(entries.includes('src/content.js'), `${browser} ZIP contains src/content.js`);
+    assert.deepEqual(
+      entries.filter(name => name.startsWith('tools/') || /probe/i.test(name)),
+      [],
+      `${browser} release ZIP excludes tools/structure-probe.js`
+    );
+  }
+});
+
 test('structure probe documents its run modes and privacy limits', () => {
   const source = fs.readFileSync(path.join(ROOT, PROBE), 'utf8');
   for (const phrase of ['DevTools', 'ego-browser', 'never', 'text']) assert.ok(source.includes(phrase), `probe header mentions ${phrase}`);
@@ -100,8 +150,9 @@ function matchSelector(node, selector) {
   return false;
 }
 
-function makeMockDom(hostname, variant = 'default') {
+function makeMockDom(hostname, variant = 'default', variantOpts = {}) {
   const all = [];
+  let styleSheets = [];
   function create(localName, opts = {}) {
     const attrs = new Map(Object.entries(opts.attrs || {}));
     const el = {
@@ -111,6 +162,8 @@ function makeMockDom(hostname, variant = 'default') {
       parentElement: null,
       nextElementSibling: null,
       isContentEditable: Boolean(opts.contentEditable),
+      scrollHeight: opts.scrollHeight ?? 400,
+      clientHeight: opts.clientHeight ?? 400,
       rect: {
         x: 0, y: 0, width: 100, height: 40,
         left: opts.rect?.left ?? opts.rect?.x ?? 0,
@@ -245,7 +298,7 @@ function makeMockDom(hostname, variant = 'default') {
     outerShell1.append(outerShell2);
     main.append(outerShell1);
     body.append(main);
-  } else if (hostname === 'chatgpt.com') {
+  } else if (hostname === 'chatgpt.com' && variant === 'default') {
     const page = create('div', { classes: ['page'] });
     const mainCol = create('div', { classes: ['main-column'] });
     const main = create('main', {
@@ -507,9 +560,251 @@ function makeMockDom(hostname, variant = 'default') {
     app.append(sidenav, chatWindow);
     body.append(app, cornerBtn);
   }
+  if (hostname === 'chatgpt.com' && (variant === 'work-model' || variant === 'work-model-buggy')) {
+    const activeEffort = variantOpts.effort || 'medium';
+    const buggy = variant === 'work-model-buggy';
+    const efforts = ['none', 'minimal', 'light', 'medium', 'high', 'extra-high', 'max', 'ultra', 'persistent'];
+    const main = create('main', {
+      attrs: { id: 'main' },
+      rect: { x: 260, y: 0, width: 1280, height: 900 },
+      style: { position: 'relative', '--thread-content-max-width': '48rem' }
+    });
+    const scroller = create('div', { attrs: { 'data-prism-test-scroller': '' }, rect: { x: 260, y: 52, width: 1280, height: 740 }, style: { overflowY: 'auto' } });
+    const turn = create('div', { attrs: { 'data-turn-key': '68f0c2a1-4d3b-4e8a-9c71-2b5e8f0a6d13' } });
+    scroller.append(turn);
+    const form = create('form', { attrs: { 'data-chatgpt-composer': '', 'data-secret-work': 'Private work draft' } });
+    const layout = create('div', {
+      attrs: { 'data-composer-layout': 'single-line' },
+      classes: ['ComposerLayoutRoot_m3kp', 'workCard__a8K2m9'],
+      rect: { x: 516, y: 780, width: 768, height: 84 },
+      style: { backgroundColor: 'rgba(48, 48, 48, 0.95)', borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'rgba(255, 255, 255, 0.12)' }
+    });
+    const grid = create('div', {
+      classes: ['composerGrid_h2vs'],
+      style: { display: 'grid', gridTemplateColumns: '36px 560px 152px' }
+    });
+    const modelBtn = create('button', {
+      attrs: {
+        type: 'button',
+        'aria-label': 'Select ChatGPT model private',
+        'aria-haspopup': 'menu',
+        'data-selected-reasoning-effort': activeEffort,
+        'data-secret-work-btn': 'Private model note'
+      },
+      classes: ['workBtn__a8K2m9', 'css-1k9x8m7q'],
+      rect: { x: 640, y: 816, width: 168, height: 32 },
+      style: { display: 'inline-flex', color: 'rgb(236, 236, 236)', fontWeight: '500', fontSize: '13.5px', opacity: '1' }
+    });
+    const directWrap = create('span', {
+      classes: ['workWrap_9f8e7d6c'],
+      rect: { x: 652, y: 822, width: 132, height: 20 },
+      style: { display: 'inline-flex', color: 'rgb(236, 236, 236)', fontWeight: '500', opacity: '1' }
+    });
+    const modelLabel = create('span', {
+      attrs: { 'data-model-selector-label': 'true', 'data-secret-label': 'GPT-6.2 Sol private' },
+      classes: ['modelLabel__b7M4q2'],
+      rect: { x: 652, y: 822, width: 74, height: 20 },
+      style: { display: 'inline-flex', color: 'rgb(236, 236, 236)', fontWeight: '500', fontSize: '13.5px', opacity: '1', filter: 'none' }
+    });
+    const effortViewport = create('span', {
+      classes: ['effortViewport_8a4c2e9f'],
+      rect: { x: 732, y: 822, width: 52, height: 20 },
+      style: { display: 'inline-flex', position: 'relative', overflow: 'hidden', color: 'rgb(175, 175, 175)', fontWeight: '400', opacity: '1' }
+    });
+    for (const effort of efforts) {
+      const isActive = effort === activeEffort;
+      const slot = create('span', {
+        attrs: isActive ? { 'data-reasoning-effort': effort } : { 'data-reasoning-effort': effort, 'aria-hidden': 'true' },
+        classes: ['effortSlot_9f8e7d6c'],
+        rect: { x: 732, y: 822, width: 52, height: 20 },
+        style: {
+          display: 'inline-flex',
+          opacity: isActive || buggy ? '1' : '0',
+          filter: isActive ? 'blur(0px)' : 'blur(4px)',
+          color: buggy ? 'rgb(16, 163, 127)' : 'rgb(175, 175, 175)',
+          fontWeight: buggy ? '600' : '400'
+        }
+      });
+      effortViewport.append(slot);
+    }
+    const chevron = create('svg', { attrs: { 'aria-hidden': 'true' }, rect: { x: 788, y: 826, width: 13, height: 13 } });
+    directWrap.append(modelLabel, effortViewport);
+    modelBtn.append(directWrap, chevron);
+    grid.append(modelBtn);
+    layout.append(grid);
+    form.append(layout);
+    main.append(scroller, form);
+    body.append(main);
+  }
+  if (hostname === 'chatgpt.com' && variant === 'dots-view') {
+    const profileOpen = Boolean(variantOpts.profileOpen);
+    const panelWidth = profileOpen ? 360 : 0;
+    const convWidth = 1280 - panelWidth;
+    const composerX = 260 + (convWidth - 768) / 2;
+    const main = create('main', {
+      attrs: { id: 'main' },
+      rect: { x: 260, y: 0, width: 1280, height: 900, left: 260, top: 0, right: 1540, bottom: 900 },
+      style: { position: 'relative', display: 'flex', flexDirection: 'column', '--thread-content-max-width': '48rem' }
+    });
+    const workspace = create('div', {
+      classes: ['dots-workspace-layout'],
+      rect: { x: 260, y: 52, width: 1280, height: 848 },
+      style: { display: 'flex', flexDirection: 'row', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    });
+    const shell1 = create('div', {
+      classes: ['dots-canvas-shell', 'dotsShell__b7M4q2', '[--thread-content-responsive-max-width:48rem]'],
+      rect: { x: 260, y: 52, width: convWidth, height: 848 },
+      style: { display: 'flex', flexDirection: 'column', backgroundColor: 'rgb(24, 24, 24)', '--thread-content-responsive-max-width': '48rem', '--thread-content-max-width': '48rem' }
+    });
+    const shell2 = create('div', {
+      classes: ['dots-canvas-shell'],
+      rect: { x: 260, y: 52, width: convWidth, height: 848 },
+      style: { display: 'flex', flexDirection: 'column', backgroundColor: 'rgb(29, 29, 29)' }
+    });
+    const shell3 = create('div', {
+      classes: ['dots-canvas-shell'],
+      rect: { x: 260, y: 52, width: convWidth, height: 848 },
+      style: { display: 'flex', flexDirection: 'column', position: 'relative', backgroundColor: 'rgb(33, 33, 33)' }
+    });
+    const scroller = create('div', {
+      attrs: { 'data-prism-test-scroller': '' },
+      classes: ['dots-message-scroller'],
+      rect: { x: 260, y: 52, width: convWidth, height: 848 },
+      scrollHeight: 2400,
+      clientHeight: 848,
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        overflowY: 'auto',
+        paddingBottom: '0px',
+        maskImage: 'linear-gradient(to bottom, rgb(0, 0, 0) 0px, rgb(0, 0, 0) calc(100% - 48px), rgba(0, 0, 0, 0) 100%)',
+        webkitMaskImage: 'linear-gradient(to bottom, rgb(0, 0, 0) 0px, rgb(0, 0, 0) calc(100% - 48px), rgba(0, 0, 0, 0) 100%)'
+      },
+      pseudos: {
+        '::before': { content: 'none' },
+        '::after': { content: '""', display: 'block', height: '0px', flexShrink: '1', minHeight: '0px', backgroundColor: 'rgba(0, 0, 0, 0)' }
+      }
+    });
+    const turn = create('div', { attrs: { 'data-turn-key': '68f0c2a1-4d3b-4e8a-9c71-2b5e8f0a6d13' } });
+    scroller.append(turn);
+    const footer = create('div', {
+      classes: ['dots-footer-container'],
+      rect: { x: 260, y: 822, width: convWidth, height: 78, left: 260, top: 822, right: 260 + convWidth, bottom: 900 },
+      style: { position: 'absolute', zIndex: '20', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    });
+    const siblingBand = create('div', {
+      classes: ['dots-footer-gradient-backdrop', 'dotsBand_8a4c2e9f'],
+      attrs: { 'data-secret-dots': 'Private dots secret' },
+      rect: { x: 260, y: 822, width: convWidth, height: 78, left: 260, top: 822, right: 260 + convWidth, bottom: 900 },
+      style: {
+        position: 'absolute',
+        zIndex: '0',
+        height: '78px',
+        pointerEvents: 'auto',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        backgroundImage: 'linear-gradient(rgba(14, 14, 14, 0) 0%, rgb(14, 14, 14) 38%, rgb(14, 14, 14) 100%)'
+      }
+    });
+    const composerOuter = create('div', {
+      classes: ['dots-composer-outer'],
+      rect: { x: 260, y: 841.4, width: convWidth, height: 58.6 },
+      style: { position: 'relative', zIndex: '1', paddingBottom: '4.6px' }
+    });
+    const composerWrapper = create('div', {
+      classes: ['dots-composer-wrapper'],
+      rect: { x: composerX - 20, y: 841.4, width: 808, height: 42 },
+      style: { maxWidth: '808px', '--thread-content-max-width': '48rem' }
+    });
+    const form = create('form', { attrs: { 'data-chatgpt-composer': '' } });
+    const borderRestored = Boolean(variantOpts.borderRestored);
+    const layout = create('div', {
+      attrs: { 'data-composer-layout': 'single-line' },
+      classes: ['ComposerLayoutRoot_m3kp', 'ComposerBorder__x9k2m7'],
+      rect: { x: composerX, y: 841.4, width: 768, height: 42, left: composerX, top: 841.4, right: composerX + 768, bottom: 883.4 },
+      style: borderRestored ? {
+        backgroundColor: 'rgba(48, 48, 48, 0.95)',
+        borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'rgba(255, 255, 255, 0.14)',
+        borderRightWidth: '1px', borderRightStyle: 'solid', borderRightColor: 'rgba(255, 255, 255, 0.14)',
+        borderBottomWidth: '1px', borderBottomStyle: 'solid', borderBottomColor: 'rgba(255, 255, 255, 0.14)',
+        borderLeftWidth: '1px', borderLeftStyle: 'solid', borderLeftColor: 'rgba(255, 255, 255, 0.14)'
+      } : {
+        backgroundColor: 'rgba(48, 48, 48, 0.95)',
+        borderTopWidth: '0px', borderTopStyle: 'none', borderTopColor: 'rgba(0, 0, 0, 0)',
+        borderRightWidth: '0px', borderRightStyle: 'none', borderRightColor: 'rgba(0, 0, 0, 0)',
+        borderBottomWidth: '0px', borderBottomStyle: 'none', borderBottomColor: 'rgba(0, 0, 0, 0)',
+        borderLeftWidth: '0px', borderLeftStyle: 'none', borderLeftColor: 'rgba(0, 0, 0, 0)'
+      }
+    });
+    const grid = create('div', {
+      classes: ['composerGrid_h2vs'],
+      style: { display: 'grid', gridTemplateColumns: '36px 640px 76px', gridTemplateAreas: '"leading primary trailing"' }
+    });
+    const addBtn = create('button', { attrs: { type: 'button', 'aria-label': 'Add files and more' } });
+    const editor = create('div', { attrs: { id: 'prompt-textarea', contenteditable: 'true', role: 'textbox' }, contentEditable: true });
+    const dictateBtn = create('button', { attrs: { type: 'button', 'aria-label': 'Dictate' } });
+    const sendBtn = create('button', { attrs: { type: 'button', 'data-testid': 'send-button', 'aria-label': 'Send prompt' } });
+    grid.append(addBtn, editor, dictateBtn, sendBtn);
+    layout.append(grid);
+    form.append(layout);
+    composerWrapper.append(form);
+    const bottomWrap = create('div', {
+      classes: ['dots-composer-bottom-wrap'],
+      rect: { x: 260, y: 883.4, width: convWidth, height: 12 },
+      style: { height: '12px', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    });
+    composerOuter.append(composerWrapper, bottomWrap);
+    footer.append(siblingBand, composerOuter);
+    shell3.append(scroller, footer);
+    shell2.append(shell3);
+    shell1.append(shell2);
+    const profilePanel = create('aside', {
+      attrs: { role: 'complementary', 'aria-label': 'Private profile panel' },
+      classes: ['dots-profile-panel', 'profileRail__c4D9p1'],
+      rect: profileOpen
+        ? { x: 260 + convWidth, y: 52, width: 360, height: 848, left: 260 + convWidth, top: 52, right: 1540, bottom: 900 }
+        : { x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 },
+      style: {
+        display: profileOpen ? 'flex' : 'none',
+        position: 'relative',
+        width: profileOpen ? '360px' : '0px',
+        transform: 'none',
+        backgroundColor: 'rgb(22, 22, 22)'
+      }
+    });
+    workspace.append(shell1, profilePanel);
+    main.append(workspace);
+    body.append(main);
+    styleSheets = [{
+      cssRules: [
+        ...(borderRestored ? [{
+          nameList: ['op-composer-border', 'components']
+        }, {
+          name: 'op-composer-border',
+          cssRules: [{
+            selectorText: '[data-composer-layout]',
+            style: {
+              getPropertyValue: prop => (prop === 'border-top-width' ? '1px' : prop === 'border-top-style' ? 'solid' : ''),
+              getPropertyPriority: prop => ((prop === 'border-top-width' || prop === 'border-top-style') ? 'important' : '')
+            }
+          }]
+        }] : []),
+        {
+          name: 'components',
+          cssRules: [{
+            selectorText: '.ComposerBorder__x9k2m7',
+            style: {
+              getPropertyValue: prop => (prop === 'border-top-width' ? '0px' : prop === 'border-top-style' ? 'none' : ''),
+              getPropertyPriority: prop => ((prop === 'border-top-width' || prop === 'border-top-style') ? 'important' : '')
+            }
+          }]
+        }
+      ]
+    }];
+  }
   const document = {
     documentElement: html,
     body,
+    styleSheets,
     querySelector: sel => html.querySelector(sel),
     querySelectorAll: sel => html.querySelectorAll(sel)
   };
@@ -754,6 +1049,148 @@ test('structure probe reports the painted composer footer: ancestor depth, boxle
   assert.deepEqual(plain.targets.composerFooter.markers, { scrollFooter: null, composerBackdrop: null }, 'no host footer markers on the v0.4.2 shape');
   assert.equal(plain.targets.scrollerOverlap.found, true);
   assert.equal(plain.targets.scrollerOverlap.scroller.containsFooter, false);
+});
+
+test('structure probe samples ChatGPT Work Model Capsule effort slots, visibility, separation and redacts hashed classes', () => {
+  const vm = require('node:vm');
+  const probeSource = fs.readFileSync(path.join(ROOT, PROBE), 'utf8');
+
+  const clean = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'work-model', { effort: 'medium' }))));
+  const cleanJson = JSON.stringify(clean);
+  for (const secret of [
+    'Select ChatGPT model private',
+    'Private work draft',
+    'Private model note',
+    'GPT-6.2 Sol private',
+    'workCard__a8K2m9',
+    'workBtn__a8K2m9',
+    'css-1k9x8m7q',
+    'workWrap_9f8e7d6c',
+    'modelLabel__b7M4q2',
+    'effortViewport_8a4c2e9f',
+    'effortSlot_9f8e7d6c',
+    'secret-conversation-id'
+  ]) {
+    assert.equal(cleanJson.includes(secret), false, `Work probe omits "${secret}"`);
+  }
+
+  const capsule = clean.targets.modelCapsule;
+  assert.equal(capsule.count, 1, 'finds Work Model Capsule button');
+  const [sample] = capsule.samples;
+  assert.equal(sample.classes, undefined, 'modelCapsule sample emits no raw class list');
+  assert.equal(sample.selectedEffort, 'medium');
+  assert.equal(sample.effortSlotCount, 9);
+  assert.equal(sample.visibleSlotCount, 1);
+  assert.equal(sample.blurredVisibleSlotCount, 0);
+  assert.equal(sample.ariaHiddenSlotCount, 8);
+  assert.equal(sample.hasSeparateModelLabel, true);
+  assert.equal(sample.hasEffortViewport, true);
+  assert.equal(sample.labelAndViewportSeparated, true);
+  assert.equal(sample.directChildWrapsBoth, true);
+  assert.equal(sample.isDualSegment, true);
+  assert.equal(sample.modelLabel.style.color, 'rgb(236, 236, 236)');
+  assert.equal(sample.modelLabel.style.fontWeight, '500');
+  assert.equal(sample.slots.length, 9);
+  const activeSlot = sample.slots.find(slot => slot.effort === 'medium');
+  assert.deepEqual(
+    { visible: activeSlot?.visible, ariaHidden: activeSlot?.ariaHidden, opacity: activeSlot?.opacity, filter: activeSlot?.filter },
+    { visible: true, ariaHidden: false, opacity: '1', filter: 'blur(0px)' }
+  );
+  const inactiveSlots = sample.slots.filter(slot => slot.effort !== 'medium');
+  assert.equal(inactiveSlots.length, 8);
+  for (const slot of inactiveSlots) {
+    assert.equal(slot.visible, false, `inactive effort ${slot.effort} is hidden`);
+    assert.equal(slot.ariaHidden, true, `inactive effort ${slot.effort} keeps aria-hidden`);
+    assert.equal(slot.opacity, '0', `inactive effort ${slot.effort} keeps opacity 0`);
+    assert.equal(slot.filter, 'blur(4px)', `inactive effort ${slot.effort} keeps blur(4px)`);
+  }
+
+  // Falsifiability check: when opacity: 1 overrides the 8 blurred inactive slots, the probe detects all 9 visible + 8 blurred.
+  const buggy = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'work-model-buggy', { effort: 'medium' }))));
+  assert.equal(buggy.targets.modelCapsule.samples[0].visibleSlotCount, 9, 'detects opacity override exposing all 9 effort slots');
+  assert.equal(buggy.targets.modelCapsule.samples[0].blurredVisibleSlotCount, 8, 'detects 8 blurred inactive slots overlapping active label');
+});
+
+test('structure probe samples ChatGPT Dots border @layer cascade, sibling gradient band, opaque canvas shells, flex scroller, and profile panel privately', () => {
+  const vm = require('node:vm');
+  const probeSource = fs.readFileSync(path.join(ROOT, PROBE), 'utf8');
+
+  const closed = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'dots-view', { profileOpen: false }))));
+  const closedJson = JSON.stringify(closed);
+  for (const secret of [
+    'Private profile panel',
+    'Private dots secret',
+    'Add files and more',
+    'Send prompt',
+    'ComposerBorder__x9k2m7',
+    'dotsBand_8a4c2e9f',
+    'dotsShell__b7M4q2',
+    'profileRail__c4D9p1',
+    'secret-conversation-id'
+  ]) {
+    assert.equal(closedJson.includes(secret), false, `Dots probe omits "${secret}"`);
+  }
+
+  assert.equal(closed.targets.modelCapsule.count, 0, 'Dots view has no Model Capsule');
+  assert.deepEqual(closed.bottomOffsets, { dockBottomOffset: 0, threadFooterBottomOffset: null, composerBottomOffset: 16.6 });
+
+  const dots = closed.targets.dotsView;
+  assert.equal(dots.composerBorder.found, true);
+  assert.equal(dots.composerBorder.hasVisibleBorder, false);
+  assert.equal(dots.composerBorder.widths.top, '0px');
+  assert.equal(dots.composerBorder.styles.top, 'none');
+  assert.deepEqual(dots.composerBorder.cascade.declaredLayers, ['components']);
+  assert.equal(dots.composerBorder.cascade.zeroBorderLayer, 'components');
+  assert.equal(dots.composerBorder.cascade.layeredZeroBorderActive, true);
+  assert.equal(dots.composerBorder.hasModelCapsule, false);
+  assert.equal(dots.composerBorder.cardHeight, 42);
+  assert.equal(dots.composerBorder.bottomGap, 16.6);
+
+  assert.equal(dots.footerSiblingBackdrop.count, 1, 'captures 78px sibling gradient backdrop inside Dots footer');
+  assert.equal(dots.footerSiblingBackdrop.samples[0].rect.height, 78);
+  assert.match(dots.footerSiblingBackdrop.samples[0].style.backgroundImage, /linear-gradient/);
+  assert.equal(dots.footerSiblingBackdrop.samples[0].classes, undefined, 'footerSiblingBackdrop emits no raw class list');
+
+  assert.equal(dots.opaqueCanvasShells.count, 3, 'captures 3 nested opaque dark canvas shells inside Primary Surface');
+  assert.deepEqual(
+    dots.opaqueCanvasShells.samples.map(s => s.style.backgroundColor),
+    ['rgb(33, 33, 33)', 'rgb(29, 29, 29)', 'rgb(24, 24, 24)']
+  );
+  assert.equal(dots.opaqueCanvasShells.samples[2].widthVars['--thread-content-responsive-max-width'], '48rem');
+
+  assert.equal(dots.scrollerLayout.found, true);
+  assert.equal(dots.scrollerLayout.isFlexColumn, true);
+  assert.equal(dots.scrollerLayout.hasFadeMask, true);
+  assert.equal(dots.scrollerLayout.after.flexShrink, '1');
+  assert.equal(dots.scrollerLayout.afterCollapsedInFlexColumn, true);
+
+  assert.equal(dots.profileSidePanel.open, false);
+  assert.equal(dots.profileSidePanel.panel, null);
+  assert.equal(dots.profileSidePanel.mainWidth, 1280);
+  assert.equal(dots.profileSidePanel.conversationWidth, 1280);
+  assert.equal(dots.profileSidePanel.rightInsetPx, 0);
+  assert.equal(dots.profileSidePanel.composerCenterShiftPx, 0);
+
+  const opened = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'dots-view', { profileOpen: true }))));
+  const openedJson = JSON.stringify(opened);
+  assert.equal(openedJson.includes('Private profile panel'), false, 'open profile panel omits aria-label');
+  assert.equal(openedJson.includes('profileRail__c4D9p1'), false, 'open profile panel omits hashed class');
+  const panel = opened.targets.dotsView.profileSidePanel;
+  assert.equal(panel.open, true);
+  assert.equal(panel.panel.tag, 'aside');
+  assert.equal(panel.panel.role, 'complementary');
+  assert.equal(panel.panel.hasAriaLabel, true);
+  assert.equal(panel.panel.rect.width, 360);
+  assert.equal(panel.mainWidth, 1280);
+  assert.equal(panel.conversationWidth, 920);
+  assert.equal(panel.rightInsetPx, 360);
+  assert.equal(panel.composerCenterShiftPx, -180);
+  assert.equal(panel.composerClearsPanel, true);
+
+  const restored = JSON.parse(JSON.stringify(vm.runInNewContext(probeSource, makeMockDom('chatgpt.com', 'dots-view', { borderRestored: true }))));
+  assert.equal(restored.targets.dotsView.composerBorder.hasVisibleBorder, true, 'reports visible border once earlier @layer wins');
+  assert.deepEqual(restored.targets.dotsView.composerBorder.cascade.declaredLayers, ['op-composer-border', 'components']);
+  assert.equal(restored.targets.dotsView.composerBorder.cascade.layeredZeroBorderActive, false, 'layeredZeroBorderActive flips false when 1px border is visible');
 });
 
 function makePNG(width, height, colorType, pixels) {

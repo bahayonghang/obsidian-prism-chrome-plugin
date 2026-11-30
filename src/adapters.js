@@ -23,7 +23,7 @@
       codeSurfaces: '[data-testid="code-block"], .code-block-wrapper, .code-shell',
       codeHeaders: '.code-header, .code-shell-header, [data-testid="code-block-header"]',
       codeWells: '',
-      modelTriggers: '[data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"], button[aria-label*="model" i], button[aria-label*="模型"]',
+      modelTriggers: '[data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"], button[data-selected-reasoning-effort], button[aria-label*="model" i], button[aria-label*="模型"]',
       modelLabels: '[data-testid="model-switcher-dropdown-button"], [data-testid="composer-model-switcher"], .model-label',
       addTriggers: '[data-testid="composer-plus-btn"], button[aria-label*="Add files" i], button[aria-label*="Attach" i], button[aria-label*="上传"], button[aria-label*="添加"]',
       composerChips: '[data-testid="composer-mode-pill"], [data-testid="composer-chip"], [data-testid="composer-tool-chip"]',
@@ -40,7 +40,12 @@
        * #thread-bottom column wrapper, and keeps direct-form fallback if #thread-bottom > form exists. */
       contentWidth: {
         native: 768,
-        targets: ['main', '[class*="transcriptContent"]'],
+        targets: [
+          'main',
+          '[class*="transcriptContent"]',
+          'main [class*="--thread-content-responsive-max-width"]',
+          'main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"])'
+        ],
         userTurnTargets: [
           '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
           '[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])',
@@ -60,7 +65,8 @@
           '#thread-bottom > form[data-chatgpt-composer]',
           '[data-thread-composer-backdrop="true"]',
           '[data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer])',
-          '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]'
+          '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]',
+          'main [class*="--thread-content-responsive-max-width"] :has(> form[data-chatgpt-composer]):not([data-thread-composer-backdrop="true"]):not([data-thread-composer-backdrop="true"] *):not(#thread-bottom):not(#thread-bottom *)'
         ]
       },
       threadColumns: '[class*="transcriptContent"], .thread, [data-testid="conversation-thread"], [class*="thread-content"]',
@@ -70,6 +76,8 @@
       // (2026-11-22) saw only the column tracks, so an unnamed grid falls back to structural slots.
       composerGridAreas: ['leading', 'primary', 'trailing'],
       composerGridSlots: true,
+      compactSingleLineComposer: true,
+      canvasShellWalk: true,
       tailSpacers: '[data-testid="conversation-turn-spacer"], .thread-bottom-spacer',
       sidebars: ['#stage-slideover-sidebar', '#stage-sidebar', '#app-rail', '[data-testid="app-rail"]', '[data-testid="app-sidebar"]', '[data-testid="history-sidebar"]', '[data-testid="sidebar"]', '[data-testid="sidebar-container"]', '[data-testid="stage-thread-flyout"]', '[data-testid="conversation-history"]', '[data-testid="chat-history"]'],
       sidebarLinks: 'a[href^="/c/"],a[href^="/g/"],a[href^="/project/"]',
@@ -600,6 +608,16 @@
     const ancestors = findBackdropAncestors(spec, composer);
     return [...ancestors].reverse().find(node => isThreadFooterLayer(spec, node, view) && inConversationScroller(node, view)) || null;
   }
+  const TRANSPARENT_COLOR_RE = /^(?:transparent|rgba?\(\s*0[\s,]+0[\s,]+0(?:\s*,\s*|\s*\/\s*)0(?:\.0+)?%?\s*\))$/i;
+  function isOpaqueBackgroundColor(bg) {
+    const value = String(bg || '').trim();
+    return Boolean(value && !TRANSPARENT_COLOR_RE.test(value));
+  }
+  function isOpaqueOrGradientPaint(style) {
+    if (!style) return false;
+    if (style.backgroundImage && style.backgroundImage !== 'none') return true;
+    return isOpaqueBackgroundColor(style.backgroundColor);
+  }
   function findComposerBackdrops(spec, composer) {
     if (!composer || isOwned(composer)) return [];
     const view = composer.ownerDocument?.defaultView;
@@ -674,19 +692,37 @@
     };
     // Native fade siblings may sit above the shell, inside dock surfaces, or as adjacent wrappers
     // in outerDock.parentElement. Protected surfaces (composer/card/attachments/dialogs/menus) are never returned.
+    const hasConversation = Boolean((composer.ownerDocument || global.document)?.querySelector?.(MESSAGE_AREAS));
+    const paintsSelfOrPseudo = node => {
+      const s = view.getComputedStyle(node);
+      if (isOpaqueOrGradientPaint(s)) return true;
+      for (const pseudo of ['::before', '::after']) {
+        const ps = view.getComputedStyle(node, pseudo);
+        if (ps && ps.content && ps.content !== 'none' && ps.content !== 'normal' && isOpaqueOrGradientPaint(ps)) return true;
+      }
+      return false;
+    };
+    const isOverlayFadeOrPaintedBand = (node, bounds, maxHeight, allowPassive) => {
+      if (!node?.matches?.('div,span') || isProtectedBackdrop(node) || !isEmptyFadeBox(node)) return false;
+      if (node.matches?.(INTERACTIVE_CONTROL_SELF) || isExcludedTrailingNode(node, composer) || hasExcludedInnerControl(node)) return false;
+      if (node.querySelector?.(MESSAGE_AREAS) || node.querySelector?.(OVERLAY_EXCLUDED)) return false;
+      if (spec.attachments && node.querySelector?.(spec.attachments)) return false;
+      const style = view.getComputedStyle(node);
+      if (!style || style.display === 'none' || !['absolute','fixed'].includes(style.position)) return false;
+      const passiveFade = allowPassive && (style.pointerEvents === 'none' || node.getAttribute('aria-hidden') === 'true');
+      const paintedBand = hasConversation && (node.getAttribute('data-op-composer-backdrop') === 'true' || paintsSelfOrPseudo(node));
+      if (!passiveFade && !paintedBand) return false;
+      const rect = node.getBoundingClientRect();
+      const bandHeightCap = paintedBand ? Math.min(maxHeight, Math.max(bounds.height + 80, 160)) : bounds.height + 80;
+      const horizontalFit = allowPassive || (rect.left >= bounds.left - 24 && rect.right <= bounds.right + 24);
+      return horizontalFit && rect.width >= bounds.width * .8 && rect.height > 0 && rect.height <= bandHeightCap &&
+        rect.right > bounds.left && rect.left < bounds.right && rect.bottom >= bounds.top - 80 && rect.top <= bounds.bottom + 1;
+    };
     for (const surface of [...surfaces]) {
       const bounds = surface.getBoundingClientRect();
       const maxHeight = Math.max(bounds.height + 160, viewportHeight * 0.48);
       for (const child of surface.children) {
-        if (!child.matches('div,span') || !isEmptyFadeBox(child)) continue;
-        const style = view.getComputedStyle(child);
-        if (!['absolute','fixed'].includes(style.position) ||
-            (style.pointerEvents !== 'none' && child.getAttribute('aria-hidden') !== 'true')) continue;
-        const rect = child.getBoundingClientRect();
-        if (rect.width >= bounds.width * .8 && rect.height > 0 && rect.height <= bounds.height + 80 &&
-            rect.right > bounds.left && rect.left < bounds.right && rect.bottom >= bounds.top - 80 && rect.top <= bounds.bottom + 1) {
-          surfaces.push(child);
-        }
+        if (isOverlayFadeOrPaintedBand(child, bounds, maxHeight, true)) surfaces.push(child);
       }
       for (const fade of surface.querySelectorAll(FADE_LAYER_SELECTOR)) {
         if (isContainerFadeLayer(fade, maxHeight)) surfaces.push(fade);
@@ -695,11 +731,16 @@
     if (outerDock?.parentElement && !outerDock.parentElement.matches?.('body,html')) {
       const outerBounds = outerDock.getBoundingClientRect();
       const outerMaxHeight = Math.max(outerBounds.height + 160, viewportHeight * 0.48);
+      const allowOuterPaintedBand = !outerDock.parentElement.matches?.('main,[role="main"],chat-window');
       for (const sib of [...(outerDock.parentElement.children || [])]) {
         if (sib === outerDock || isProtectedBackdrop(sib) || sib.contains?.(composer)) continue;
         if (isScrollContainer(sib, view)) continue;
         if (sib.querySelector?.(MESSAGE_AREAS) || sib.querySelector?.(OVERLAY_EXCLUDED)) continue;
-        if (isContainerFadeLayer(sib, outerMaxHeight) || isAdjacentDisclaimerShell(sib, outerMaxHeight)) {
+        if (
+          (allowOuterPaintedBand && isOverlayFadeOrPaintedBand(sib, outerBounds, outerMaxHeight, false)) ||
+          isContainerFadeLayer(sib, outerMaxHeight) ||
+          isAdjacentDisclaimerShell(sib, outerMaxHeight)
+        ) {
           surfaces.push(sib);
         } else if (sib.querySelectorAll) {
           for (const fade of sib.querySelectorAll(FADE_LAYER_SELECTOR)) {
@@ -952,8 +993,51 @@
     }
     return result.length === explicit.length ? result : sortByDocumentOrder(result);
   }
+  const MODEL_HIDDEN_SELECTOR = '[data-op-owned],script,style,svg,[hidden],[aria-hidden="true"],mat-icon,.mat-icon,.material-icons,.material-symbols-outlined,.material-symbols-rounded,.material-symbols-sharp,.google-symbols,[fonticon]';
   function normalizeModelText(raw) {
     return String(raw || '').replace(/[⌄▾▼›❯]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function collectVisibleModelParts(node, root, out, effortSlots, activeSlot) {
+    if (!node) return;
+    if (node.nodeType === 3 || node.nodeType === 4) {
+      const value = node.nodeValue || '';
+      if (value.trim()) out.push(value);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (node !== root) {
+      if (effortSlots && effortSlots.has(node) && node !== activeSlot) return;
+      if (node.hasAttribute?.('data-op-owned') || node.matches?.(MODEL_HIDDEN_SELECTOR) || !isVisible(node)) return;
+    }
+    if (isLiveDomNode(node)) {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        collectVisibleModelParts(child, root, out, effortSlots, activeSlot);
+      }
+      return;
+    }
+    if (Array.isArray(node.children) && node.children.length) {
+      for (const child of node.children) collectVisibleModelParts(child, root, out, effortSlots, activeSlot);
+      return;
+    }
+    const text = node.textContent || '';
+    if (text.trim()) out.push(text);
+  }
+  function readModelTriggerLabel(node) {
+    if (!node) return '';
+    const rawSlots = typeof node.querySelectorAll === 'function' ? [...node.querySelectorAll('[data-reasoning-effort]')] : [];
+    let effortSlots = null;
+    let activeSlot = null;
+    if (rawSlots.length) {
+      effortSlots = new Set(rawSlots);
+      const selectedKey = String(node.getAttribute?.('data-selected-reasoning-effort') || '').trim().toLowerCase();
+      const visibleSlots = rawSlots.filter(slot => !isOwned(slot) && !slot.matches?.('[hidden],[aria-hidden="true"]') && isVisible(slot));
+      activeSlot = (selectedKey && visibleSlots.find(slot => String(slot.getAttribute?.('data-reasoning-effort') || '').trim().toLowerCase() === selectedKey)) ||
+        visibleSlots[0] ||
+        null;
+    }
+    const parts = [];
+    collectVisibleModelParts(node, node, parts, effortSlots, activeSlot);
+    return normalizeModelText(parts.join(' ')) || normalizeModelText(node.getAttribute?.('aria-label') || '');
   }
   function firstMatchingSelector(selectorList, scope, predicate) {
     if (!selectorList || !scope?.querySelectorAll) return null;
@@ -968,13 +1052,12 @@
     return firstMatchingSelector(spec.modelTriggers, root, isNonMessageTrigger);
   }
   function findActiveModelLabel(spec, root) {
-    const readLabel = node => node ? normalizeModelText(textOf(node) || node.getAttribute('aria-label') || '') : '';
-    const triggerLabel = readLabel(findModelTrigger(spec, root));
+    const triggerLabel = readModelTriggerLabel(findModelTrigger(spec, root));
     if (triggerLabel) return triggerLabel;
     let resolved = '';
     firstMatchingSelector(spec.modelLabels, root, node => {
       if (!isNonMessageTrigger(node)) return false;
-      const label = readLabel(node);
+      const label = readModelTriggerLabel(node);
       if (label) { resolved = label; return true; }
       return false;
     });
@@ -1393,6 +1476,101 @@
     if (!composer) return null;
     return (spec?.composerCard && composer.closest?.(spec.composerCard)) || composer;
   }
+  const CANVAS_SHELL_STOP = 'main,[role="main"],body,html,aside,[role="complementary"],nav,[role="navigation"],dialog,[role="dialog"],[aria-modal="true"]';
+  const CANVAS_SHELL_PROTECTED = 'form,button,[role="button"],a[href],input,textarea,select';
+  const SIDE_PANEL_NAV_EXCLUDED = 'nav,[role="navigation"],#stage-slideover-sidebar,#app-rail,[data-testid="sidebar"],[data-testid="app-rail"],[data-op-sidebar-surface="true"]';
+  function isCompactSingleLineComposer(spec, composer, grid, modelTrigger) {
+    if (!spec?.compactSingleLineComposer || !composer || !grid?.element || isOwned(composer)) return false;
+    if (modelTrigger && (composer === modelTrigger || composer.contains?.(modelTrigger))) return false;
+    if (findModelTrigger(spec, composer)) return false;
+    const addTrigger = findComposerAddTrigger(spec, composer);
+    if (findComposerChips(spec, composer, addTrigger, modelTrigger).length) return false;
+    const trailing = grid.trailing || grid.slots?.trailing || null;
+    return Boolean(addTrigger && trailing && hasOtherVisibleControl(trailing, null));
+  }
+  function findCanvasShells(spec, primary, scroller, composer) {
+    if (!spec?.canvasShellWalk || !primary || isOwned(primary)) return [];
+    const doc = scroller?.ownerDocument || composer?.ownerDocument || primary.ownerDocument || global.document;
+    const view = doc?.defaultView || global;
+    if (!view?.getComputedStyle) return [];
+    const rootScrollers = doc ? [doc.scrollingElement, doc.documentElement, doc.body] : [];
+    const hasScroller = Boolean(
+      scroller && !isOwned(scroller) && scroller !== primary &&
+      !rootScrollers.includes(scroller) && primary.contains?.(scroller)
+    );
+    const hasComposer = Boolean(
+      composer && !isOwned(composer) && composer !== primary && primary.contains?.(composer)
+    );
+    if (!hasScroller && !hasComposer) return [];
+    const primaryRect = normalizeBox(primary.getBoundingClientRect?.());
+    const scrollerRect = hasScroller ? normalizeBox(scroller.getBoundingClientRect?.()) : null;
+    const composerRect = hasComposer ? normalizeBox(composer.getBoundingClientRect?.()) : null;
+    if (hasScroller && !scrollerRect) return [];
+    if (!hasScroller && !primaryRect) return [];
+    const composerCard = findComposerCard(spec, composer);
+    const shells = [];
+    const startNode = hasScroller ? scroller : composer.parentElement;
+    // Zero-box `display: contents` wrappers do not consume the layout depth budget.
+    for (let node = startNode, depth = 0, steps = 0; node && node !== primary && depth < 14 && steps < 48; node = node.parentElement, steps++) {
+      if (node.matches?.(CANVAS_SHELL_STOP)) break;
+      if (isOwned(node) || node === composer || node === composerCard ||
+          (composerCard && composerCard.contains?.(node)) ||
+          node.matches?.(OVERLAY_EXCLUDED) || node.matches?.(CANVAS_SHELL_PROTECTED) ||
+          (spec.attachments && (node.matches?.(spec.attachments) || node.closest?.(spec.attachments)))) {
+        continue;
+      }
+      if (node !== scroller && node.querySelector?.('aside,[role="complementary"]')) break;
+      const cs = getStyle(node, view);
+      if (!cs || cs.display === 'none' || cs.display === 'contents') continue;
+      depth++;
+      const alreadyMarked = node.getAttribute?.('data-op-canvas-shell') === 'true';
+      if (!alreadyMarked && !isOpaqueBackgroundColor(cs.backgroundColor)) continue;
+      const r = normalizeBox(node.getBoundingClientRect?.());
+      if (!r) continue;
+      if (hasScroller) {
+        if (r.width >= scrollerRect.width * 0.8 && r.height >= scrollerRect.height * 0.8) shells.push(node);
+      } else {
+        const minHeight = primaryRect.height * 0.6;
+        const minWidth = Math.max(composerRect ? composerRect.width : 0, 180);
+        if (r.height >= minHeight && r.width >= minWidth && (r.width >= primaryRect.width * 0.5 || r.width >= primaryRect.width - 420)) {
+          shells.push(node);
+        }
+      }
+    }
+    return shells;
+  }
+  function findRightSidePanel(primary, scroller = null, composer = null) {
+    if (!primary || isOwned(primary) || typeof primary.querySelectorAll !== 'function') return null;
+    const view = primary.ownerDocument?.defaultView || global;
+    if (!view?.getComputedStyle) return null;
+    const mainRect = normalizeBox(primary.getBoundingClientRect?.());
+    if (!mainRect) return null;
+    const isQualifyingRightPanel = (candidate, isSibling) => {
+      if (!candidate || candidate === primary || isOwned(candidate) || candidate.contains?.(primary)) return false;
+      if (candidate.closest?.(OVERLAY_EXCLUDED) || candidate.matches?.(SIDE_PANEL_NAV_EXCLUDED)) return false;
+      if (composer && (candidate === composer || candidate.contains?.(composer))) return false;
+      if (scroller && (candidate === scroller || candidate.contains?.(scroller))) return false;
+      if (!isVisible(candidate)) return false;
+      const r = normalizeBox(candidate.getBoundingClientRect?.());
+      if (!r) return false;
+      if (r.width < 120 || r.height < mainRect.height * 0.5) return false;
+      if (r.left <= mainRect.left + 40 || r.right < mainRect.right - 48) return false;
+      if ((r.left + r.right) / 2 < mainRect.left + mainRect.width * 0.5) return false;
+      if (isSibling && r.left > mainRect.right + 48) return false;
+      return true;
+    };
+    for (const candidate of primary.querySelectorAll('aside, [role="complementary"]')) {
+      if (isQualifyingRightPanel(candidate, false)) return candidate;
+    }
+    const parent = primary.parentElement;
+    if (parent && !isOwned(parent)) {
+      for (const sib of parent.children || []) {
+        if (!sib?.matches?.('aside[role="complementary"], [role="complementary"]')) continue;
+        if (isQualifyingRightPanel(sib, true)) return sib;
+      }
+    }
+    return null;
+  }
   function findComposerPrimaryAction(spec, composer, addTrigger, modelTrigger, trailing) {
     if (!composer || isOwned(composer)) return null;
     const isCandidate = node => {
@@ -1737,16 +1915,47 @@
    * reserve; wide = (native + full) / 2, at most 1200px. Below a 900px viewport both fall back to
    * the main width minus 16px edges. The shift keeps a full column clear of the rail. */
   const READING_LAYOUT = Object.freeze({ leftEdge: 20, railReserve: 56, wideCap: 1200, narrowViewport: 900, narrowEdge: 16 });
-  function contentWidthTarget(nativeWidth, preset, mainWidth, viewportWidth) {
+  function contentWidthTarget(nativeWidth, preset, mainWidth, viewportWidth, options = {}) {
     if ((preset !== 'wide' && preset !== 'full') || !(mainWidth > 0) || !(nativeWidth > 0)) return null;
     const L = READING_LAYOUT;
+    const rightReserve = Number.isFinite(Number(options?.rightReserve)) ? Math.max(0, Number(options.rightReserve)) : L.railReserve;
     const round = value => Math.round(value * 100) / 100;
     if (viewportWidth < L.narrowViewport) return { width: round(Math.max(0, mainWidth - 2 * L.narrowEdge)), shift: 0 };
-    const full = Math.max(mainWidth - L.leftEdge - L.railReserve, Math.min(nativeWidth, mainWidth - 2 * L.narrowEdge));
+    const full = Math.max(mainWidth - L.leftEdge - rightReserve, Math.min(nativeWidth, mainWidth - 2 * L.narrowEdge));
     const width = preset === 'full' ? full : Math.min(L.wideCap, (nativeWidth + full) / 2, full);
     const gap = (mainWidth - width) / 2;
-    const shift = Math.min(0, Math.max(L.leftEdge - gap, gap - L.railReserve));
+    const shift = Math.min(0, Math.max(L.leftEdge - gap, gap - rightReserve));
     return { width: round(width), shift: round(shift) || 0 };
+  }
+  function computeReadingWidthMetrics({ nativeWidth, preset, primaryRect, panelRect = null, scrollerRect = null, viewportWidth = 0 } = {}) {
+    const mainWidth = Number(primaryRect?.width) || 0;
+    if (!(mainWidth > 0)) return null;
+    const primaryLeft = Number.isFinite(Number(primaryRect?.left)) ? Number(primaryRect.left) : 0;
+    const primaryRight = Number.isFinite(Number(primaryRect?.right)) ? Number(primaryRect.right) : primaryLeft + mainWidth;
+    let availableWidth = mainWidth;
+    let rightReserve;
+    let extraShift = 0;
+    if (panelRect && Number(panelRect.width) > 0 && Number.isFinite(Number(panelRect.left))) {
+      const panelLeft = Number(panelRect.left);
+      const panelWidth = Number(panelRect.width);
+      const panelInset = Math.max(0, primaryRight - panelLeft);
+      if (panelInset > 0 && panelLeft > primaryLeft) {
+        const scrollerWidth = Number(scrollerRect?.width) || 0;
+        const scrollerRight = Number(scrollerRect?.right);
+        const panelShrinksPane = Boolean(scrollerWidth > 0 && Number.isFinite(scrollerRight) && scrollerRight <= panelLeft + 2);
+        availableWidth = panelShrinksPane ? scrollerWidth : Math.max(0, mainWidth - panelInset);
+        rightReserve = Math.max(READING_LAYOUT.leftEdge, READING_LAYOUT.railReserve - panelInset);
+        if (!panelShrinksPane) extraShift = -panelInset / 2;
+      } else if (panelInset === 0 && panelLeft >= primaryRight - 2) {
+        rightReserve = Math.max(READING_LAYOUT.leftEdge, READING_LAYOUT.railReserve - panelWidth);
+      }
+    }
+    const rawTarget = availableWidth > 0
+      ? contentWidthTarget(nativeWidth, preset, availableWidth, viewportWidth, rightReserve !== undefined ? { rightReserve } : undefined)
+      : null;
+    if (!rawTarget) return null;
+    if (!extraShift) return rawTarget;
+    return { width: rawTarget.width, shift: Math.round((rawTarget.shift + extraShift) * 100) / 100 || 0 };
   }
   function normalizeBox(rect) {
     if (!rect) return null;
@@ -1844,7 +2053,7 @@
     }
     return offset;
   }
-  function computeDockAvoidance({ viewport, dockSize, baseRight, baseBottom, composerRect, railRect, cornerObstacles = [], gap = 10 } = {}) {
+  function computeDockAvoidance({ viewport, dockSize, baseRight, baseBottom, composerRect, railRect, sidePanelRect = null, cornerObstacles = [], gap = 10 } = {}) {
     const vw = Number(viewport?.width) || 0;
     const vh = Number(viewport?.height) || 0;
     const dockW = Number(dockSize?.width) || 0;
@@ -1859,6 +2068,7 @@
     const boxFor = (x, y) => ({ left: baseBox.left - x, top: baseBox.top - y, right: baseBox.right - x, bottom: baseBox.bottom - y, width: dockW, height: dockH });
     const comp = normalizeBox(composerRect);
     const rail = normalizeBox(railRect);
+    const sidePanel = normalizeBox(sidePanelRect);
     const corners = (Array.isArray(cornerObstacles) ? cornerObstacles : []).map(normalizeBox).filter(Boolean);
     const shiftLeftOf = (obs, g = pad) => obs ? Math.max(0, Math.ceil(baseBox.right - (obs.left - g))) : 0;
     const shiftAboveOf = (obs, g = pad) => obs ? Math.max(0, Math.ceil(baseBox.bottom - (obs.top - g))) : 0;
@@ -1868,6 +2078,9 @@
     const maxAboveY = pushAwayFromObstacles(corners, 'y', Math.max(aboveComposerY, neededCornerUpY), boxFor, shiftAboveOf, pad);
     const railClearX = shiftLeftOf(rail);
     const aboveRailY = shiftAboveOf(rail);
+    const panelLeftX = shiftLeftOf(sidePanel);
+    const panelAndCornerX = Math.max(panelLeftX, neededCornerLeftX);
+    const panelAndRailX = Math.max(panelLeftX, railClearX);
     const composerLeftX = shiftLeftOf(comp);
     const bothClearX = Math.max(railClearX, neededCornerLeftX);
     const aboveAllY = Math.max(maxAboveY, aboveRailY);
@@ -1885,13 +2098,22 @@
       [bothClearX, aboveComposerY],
       [bothClearX, maxAboveY],
       [neededCornerLeftX, aboveComposerY],
+      [panelLeftX, 0],
+      [panelLeftX, aboveComposerY],
+      [panelLeftX, maxAboveY],
+      [panelAndCornerX, 0],
+      [panelAndCornerX, aboveComposerY],
+      [panelAndCornerX, maxAboveY],
+      [panelAndRailX, 0],
+      [panelAndRailX, aboveComposerY],
+      [panelAndRailX, maxAboveY],
       [0, Math.max(aboveComposerY, aboveRailY)],
       [0, aboveAllY],
       [composerLeftX, 0],
       [composerLeftX, neededCornerUpY]
     ];
     const inside = box => box.left >= margin - 0.5 && box.right <= vw - margin + 0.5 && box.top >= margin - 0.5 && box.bottom <= vh - margin + 0.5;
-    const isClear = box => inside(box) && boxOverlapArea(box, comp, pad) === 0 && boxOverlapArea(box, rail, pad) === 0 && corners.every(c => boxOverlapArea(box, c, pad) === 0);
+    const isClear = box => inside(box) && boxOverlapArea(box, comp, pad) === 0 && boxOverlapArea(box, rail, pad) === 0 && boxOverlapArea(box, sidePanel, pad) === 0 && corners.every(c => boxOverlapArea(box, c, pad) === 0);
     const seen = new Set();
     for (const [rx, ry] of rawCandidates) {
       const x = Math.max(0, Math.round(rx));
@@ -1912,6 +2134,8 @@
     const fallbackPool = [
       ...rawCandidates,
       [shiftLeftOf(rail, 0), shiftAboveOf(comp, 0)],
+      [shiftLeftOf(sidePanel, 0), shiftAboveOf(comp, 0)],
+      [shiftLeftOf(sidePanel, 0), 0],
       [0, shiftAboveOf(comp, 0)],
       [cornerLeftTight, 0],
       [0, cornerUpTight],
@@ -1922,6 +2146,7 @@
     ];
     const weightedOverlap = (box, p) =>
       10 * boxOverlapArea(box, comp, p) +
+      10 * boxOverlapArea(box, sidePanel, p) +
       10 * corners.reduce((sum, c) => sum + boxOverlapArea(box, c, p), 0) +
       4 * boxOverlapArea(box, rail, p);
     let best = { offsetX: clampX(0), offsetY: clampY(0) };
@@ -2031,6 +2256,22 @@
         return findComposerBelowSiblings(comp, resolvedDock, primary, allMessages[allMessages.length - 1] || null);
       },
       composerGrid,
+      isCompactSingleLineComposer: (composer, grid, modelTrigger) => {
+        const comp = composer === undefined ? composerSurface() : composer;
+        const resolvedGrid = grid === undefined ? composerGrid(comp) : grid;
+        const resolvedModel = modelTrigger === undefined ? modelSelectorTrigger() : modelTrigger;
+        return isCompactSingleLineComposer(spec, comp, resolvedGrid, resolvedModel);
+      },
+      canvasShellSurfaces: (primary, scroller, composer) => {
+        const resolvedPrimary = primary === undefined ? primarySurface() : primary;
+        const comp = composer === undefined ? composerSurface() : composer;
+        return findCanvasShells(spec, resolvedPrimary, scroller, comp);
+      },
+      rightSidePanel: (primary, scroller, composer) => {
+        const resolvedPrimary = primary === undefined ? primarySurface() : primary;
+        const comp = composer === undefined ? composerSurface() : composer;
+        return findRightSidePanel(resolvedPrimary, scroller, comp);
+      },
       composerEmptyHeaders: (composer, grid) => {
         const comp = composer === undefined ? composerSurface() : composer;
         const resolvedGrid = grid === undefined ? composerGrid(comp) : grid;
@@ -2080,6 +2321,6 @@
     });
   }
   global.ObsidianPrismAdapters = Object.freeze({
-    forHost, contentWidthTarget, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
+    forHost, contentWidthTarget, computeReadingWidthMetrics, dockEdgeMargin, computeDockAvoidance, topLevelMatches, estimateTokens, estimateTurnTokens, cleanTurnText, resolveReferenceCapacity, textOf, visibleText, isOwned, isVisible, isComposerDockOverlaid, isIndependentMessageScroller, scrollContainer
   });
 })(globalThis);

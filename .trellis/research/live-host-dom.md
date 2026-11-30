@@ -151,8 +151,33 @@ v0.3.0 的夹具是按推测的结构手写的，浏览器测试量的是扩展�
 
 Ego Browser 的深色首页中，外层 `[data-op-composer-surface="true"]` 绘制 12px 圆角 Prism 卡片，宿主内层 `[data-composer-body][data-composer-layout]` 的底色及 1px 模糊内阴影曾形成第二道胶囊轮廓。已在首页主题下清除这两项绘制，并重载仓库构建的扩展复核。首页空态、聚焦与多行输入的内层均透明且无阴影，外卡和四个按钮的几何保持一致。该普通对话页的 body 本身透明、没有 `data-composer-layout`，修复前后局部截图逐像素相同。见[优化计划与验证记录](../../docs/CHATGPT_COMPOSER_SURFACE_PLAN.md)。
 
+## 2026-11-30 线上实测（v0.4.5 生效；spec [#56](https://github.com/bahayonghang/obsidian-prism-chrome-plugin/issues/56)，tickets #57–#60）
+
+来源：2026-11-30 在已登录 ChatGPT 会话（普通对话、Work 模式与 Dots 视图）中运行的只读结构与样式级联采样（仅采集 DOM 结构、几何、计算样式与 `@layer` 规则层级，零对话正文读取、零个人标识、不以哈希类名作为选择器）。
+
+### 实测事实
+
+- **Work 模式 `Model Capsule` 模糊色团遮字与主模型名染色根因**：
+  - Work 模式模型触发按钮带有 `data-selected-reasoning-effort` 属性，内部同时包含独立主模型名标记（`[data-model-selector-label]`，如 `GPT-6.2 Sol`）与独立推理档位动画视口；
+  - 动画视口内同位叠加渲染全部 9 个 `[data-reasoning-effort]` 文本节点（`None`、`Minimal`、`Light`、`Medium`、`High`、`Extra High`、`Max`、`Ultra`、`Persistent`），其中 8 个非激活节点带有 `aria-hidden="true"` 并以行内 `opacity: 0; filter: blur(4px)` 隐藏，仅当前激活项为 `opacity: 1; filter: blur(0px)`；
+  - `styles/common.css` 原先对 `[data-op-model-capsule="true"]` 所有后代文本容器无差别施加 `opacity: 1 !important`，击穿行内 `opacity: 0` 将 8 个模糊槽全部显影叠在当前激活档位文字上形成高亮模糊色团；同时按钮的直接子节点包裹了主模型名与档位槽，连带将主模型名染成强调色并加粗，且未过滤隐藏槽时还会污染 `Context Vial` 标签提取；
+  - 对照 Chat 首页单段档位胶囊不含该 9 项动画槽；现场只读移除胶囊标记后可见档位立即从 9 个恢复为 1 个，主模型名恢复中性色。
+- **Dots 视图 `Composer Surface`、底栏、画布、滚底留白与宽度根因**：
+  1. **宿主 `@layer components` 压制四边描边**：宿主在 `@layer components` 中对输入框表面声明了 `!important` 零边框，按 CSS Cascade Level 5 优先级高于扩展未分层的 `!important` 边框声明，使卡片计算边框退化为 `0px none`；实机 1 帧只读验证确认，早于宿主 `@layer components` 声明的顶层具名 `@layer` 内的 `!important` 边框可立即恢复 `1px solid` 实线边框与聚焦态强调色描边；
+  2. **底栏 `78px` 兄弟渐变黑带**：Dots 底部容器内存在全宽 `78px` 高、非交互的兄弟渐变背景层，未被原先仅沿祖先链收集的底栏清绘逻辑覆盖；
+  3. **无 `Model Capsule` 单行网格被强拆成空洞两行**：Dots 输入框原生为 `42px` 高单行三列网格（左 `+`、中编辑区、右听写与发送，无 `Model Capsule`），强行套用两行布局后被拉成约 `92px` 高的大框且底部工具栏中段出现约 `620px` 空白，同时底部包装层多出约 `12px` 高度导致底距视口高达约 `16.6px`；
+  4. **三层不透明深黑画布壳与弹性列滚底留白塌缩**：`Primary Surface` 内部嵌套三层不透明深色画布包装壳遮挡扩展配色与极光氛围；消息滚动容器为 `display: flex; flex-direction: column`，将扩展追加的 `[data-op-thread-scroller="true"]::after` 压扁为 `0px`（缺 `flex-shrink: 0`），且额外施加了底部淡出遮罩；
+  5. **宽度变量未桥接与右侧 profile 侧板**：Dots 消息列与输入框外层读取 `--thread-content-responsive-max-width`（原生 `48rem`），未接入 `Content Width Preset`，且展开右侧可切换的 profile 侧板时需要同步收缩可用列宽并避让右侧侧板与 `Bottom Dock`。
+
+## 已实现（v0.4.6，#56–#60）
+
+- **只读探针扩展与 Work / Dots 离线夹具基线（#57，`6daab6f`）**：`tools/structure-probe.js` 新增 `modelCapsule`（9 档动画槽数量、可见数、模糊可见数、`aria-hidden` 统计及主模型名与档位视口分离检测）与 `dotsView`（`composerBorder` 含无原始选择器泄露的 `@layer` 边框级联检查、`footerSiblingBackdrop`、`opaqueCanvasShells`、弹性列 `scrollerLayout` `::after` 塌缩检测与 `profileSidePanel` 几何），并强化哈希类名脱敏；`tests/structure-probe.test.cjs` 覆盖隐私脱敏与双端 ZIP 排除守卫；`tests/fixtures/chatgpt-live.html` 与 `tests/live-fixtures.mjs` 新增 `applyChatGPTWorkModelCapsule` / `setChatGPTWorkReasoningEffort` 与 `applyChatGPTDotsView` / `toggleChatGPTDotsProfilePanel` 离线夹具变体与原生基线断言。
+- **Work 模式 `Model Capsule` 模糊色团修复与标签净化（#58，`7fb9f53`）**：`styles/common.css` 移除对 `[data-op-model-capsule="true"]` 后代文本容器的无差别 `opacity: 1 !important` 覆写并保护 `[data-reasoning-effort]` 与隐藏槽；`styles/host-chatgpt.css` 区分双段 Work 胶囊（`[data-model-selector-label]` 保持中性前景色与 `500` 字重，仅 `[data-reasoning-effort]` 强调色 `600`）与旧版单段/成对档位胶囊，保持 Gemini 胶囊零退化；`src/adapters.js` 新增 `readModelTriggerLabel` 跳过 `[aria-hidden="true"]`、`[hidden]` 及非激活 `[data-reasoning-effort]` 节点，`src/content.js` 监听 `data-selected-reasoning-effort` 属性变更即时刷新 `Context Vial` 与 `Reference Capacity`。
+- **Dots 单行紧凑 `Composer Surface`、`@layer` 边框、透明底栏、画布与宽幅避让（#59，`8f1f400`）**：`styles/common.css` 顶部声明早于宿主 `@layer components` 的 `@layer op-composer-border` 恢复双引擎四边 `1px solid` 与 `:focus-within` 强调色边框，并为 `[data-op-thread-scroller="true"]::after` 补齐 `flex-shrink: 0 !important`；`src/adapters.js` 与 `src/content.js` 识别无 `Model Capsule` 的 Dots 单行输入结构（`isCompactSingleLineComposer` -> `data-op-composer-compact` / `data-op-composer-compact-grid`），原位呈现均衡三列单行紧凑光学卡片（多行自然增高，底距 `6–8px`，零节点搬移），扩展底栏清绘覆盖非交互全宽兄弟渐变带（`78px` 黑带），在非 Native Palette 下清绘三层不透明画布壳（`canvasShellSurfaces` -> `data-op-canvas-shell`）并清除 Dots 滚动容器硬裁淡出遮罩，同步右侧 profile 侧板配色可读性（`rightSidePanel` -> `data-op-side-panel`），将 `[class*="--thread-content-responsive-max-width"]` 消息列与输入外层桥接入 `Content Width Preset`（同步 `tests/content-width.test.cjs` 静态守卫），并在 `syncReadingWidth()` 与 `computeDockAvoidance()` 中动态避让展开的右侧 profile 侧板；所有新增标记均登记入 `RUNTIME_SURFACE_ATTRS` 确保零残留可逆还原；`tests/live-fixtures.mjs` 对齐 `document_start` 样式注入顺序。
+- **版本与发版基线（#60）**：三处版本号升级至 `0.4.6`，同步 `GLOSSARY.md`、架构文档、测试文档、README、修改记录与本笔记，并完成静态校验、Node 全量单测、Chromium（含 headed 真实弹窗）与 Firefox 双引擎全量浏览器测试及连续两次可复现打包验收。
+
 ## 仍是推断值或未在线上验证
 
-- 2026-11-24 实测已确认（替代旧推断）：ChatGPT `#thread-bottom-container` / `#thread-bottom` 已下线，当前线上输入列限宽落在 `[data-thread-composer-backdrop="true"]`（承载 `--thread-content-max-width` 与 `--thread-body-max-width`）；外层应用壳含 `[--thread-content-*]` Tailwind 变量类名；`[data-thread-scroll-footer="true"]::after` 提供 `24px` `--thread-composer-bottom-inset`；Gemini 底部停靠层为全宽 `input-container.input-gradient.input-gradient-overlay.edge-to-edge` 包裹 `660px` `.input-area-container`。
-- 仍是推断选择器与数值：ChatGPT 嵌套用户气泡外/内限宽包裹层（`userTurnTargets` 覆盖链）、ChatGPT 两行输入框的 area 名 `leading`/`primary`/`trailing`（有结构槽位兜底）、输入框附件头行、h1/h4、线上真实角落浮件形态（`cornerFloatingObstacles`）；Gemini 网格列宽、`.response-footer` 宽度、h1/h4、User Turn 中间包裹容器链、滚动区底部留白数值及是否动态调白；Gemini 夹具的 `.conversation-title` 类名与激活行 `::before` 状态层数值为离线压力推断值。
-- 未在线上验证：仓库内的 `tools/structure-probe.js` 本身仍未直接在真实登录页面运行（2026-11-24 两轮事实均来自临时只读脚本）；v0.4.4 及本次侧栏激活高亮升级均在离线探针夹具完成双引擎验收（`未在真实登录会话验证`），待所有者在已登录 ChatGPT 与 Gemini 页面重新加载 `dist/chrome` 复看验收。
+- 2026-11-24 与 2026-11-30 实测已确认（替代旧推断）：ChatGPT `#thread-bottom-container` / `#thread-bottom` 已下线，普通对话输入列限宽落在 `[data-thread-composer-backdrop="true"]`（承载 `--thread-content-max-width` 与 `--thread-body-max-width`），Dots 视图输入与消息外层读取 `--thread-content-responsive-max-width`；外层应用壳含 `[--thread-content-*]` Tailwind 变量类名；`[data-thread-scroll-footer="true"]::after` 提供 `24px` `--thread-composer-bottom-inset`；Work 模式 `Model Capsule` 含独立 `[data-model-selector-label]` 与 9 个同位叠加 `[data-reasoning-effort]` 动画槽；Dots 视图存在 `@layer components` 零边框声明、`78px` 兄弟渐变黑带、无 `Model Capsule` 单行三列网格、三层不透明深色画布壳及弹性列滚动容器；Gemini 底部停靠层为全宽 `input-container.input-gradient.input-gradient-overlay.edge-to-edge` 包裹 `660px` `.input-area-container`。
+- 仍是推断选择器与数值：ChatGPT 嵌套用户气泡外/内限宽包裹层（`userTurnTargets` 覆盖链）、ChatGPT 两行输入框的 area 名 `leading`/`primary`/`trailing`（有结构槽位兜底）、输入框附件头行、h1/h4、线上真实角落浮件形态（`cornerFloatingObstacles`）、Dots 夹具中右侧 profile 侧板的具体展开宽度/按钮细节；Gemini 网格列宽、`.response-footer` 宽度、h1/h4、User Turn 中间包裹容器链、滚动区底部留白数值及是否动态调白；Gemini 夹具的 `.conversation-title` 类名与激活行 `::before` 状态层数值为离线压力推断值。
+- 未在线上验证：仓库内的 `tools/structure-probe.js` 本身仍未直接在真实登录页面运行（2026-11-24 与 2026-11-30 实测均来自临时只读探针采样）；v0.4.4、侧栏激活高亮升级、v0.4.5 与本次 **v0.4.6 修复后效果均仅在离线探针夹具完成双引擎验收（`未在真实登录会话验证`）**，待所有者在已登录 ChatGPT（含普通对话、Work 模式与 Dots 视图）与 Gemini 页面重新加载 `dist/chrome` / `dist/firefox` 复看验收。

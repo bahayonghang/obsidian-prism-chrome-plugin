@@ -61,6 +61,7 @@
   let dockOverlaidHost = null;
   let alphaFadeScroller = null;
   let alphaFadeDock = null;
+  let lastMessageScroller = null;
   let geometryFrame = null;
   const surfaceMarks = new Map();
   const codes = new Map();
@@ -113,6 +114,8 @@
     'data-op-thread-column',
     'data-op-thread-overlaid',
     'data-op-composer-column',
+    'data-op-canvas-shell',
+    'data-op-side-panel',
     'data-op-code-surface',
     'data-op-code-header',
     'data-op-code-icon-fill',
@@ -127,6 +130,8 @@
     'data-op-composer-disclaimer',
     'data-op-thread-spacer',
     'data-op-composer-surface',
+    'data-op-composer-compact',
+    'data-op-composer-compact-grid',
     'data-op-composer-grid',
     'data-op-composer-header-empty',
     'data-op-composer-leading',
@@ -178,7 +183,7 @@
     if (fadeFrame) cancelAnimationFrame(fadeFrame); fadeFrame = null;
     lastHighlightPaint = 0; lastHighlightBuckets = ['', '', '', '', ''];
     dockObserver?.disconnect(); dockObserver = null; observedDock = null;
-    dockScroller = dockOverlaidHost = alphaFadeScroller = alphaFadeDock = null;
+    dockScroller = dockOverlaidHost = alphaFadeScroller = alphaFadeDock = lastMessageScroller = null;
     railSignature = ''; lastEstimate = 0; lastModelLabel = ''; lastAttachments = 0; activeTurn = -1;
     renderedActiveTurn = -2;
     clearTurnCaches();
@@ -1431,6 +1436,7 @@
     surfaceMarks.clear();
     surfaceObserver?.disconnect();surfaceObserver=null;primarySurface=null;
     dockObserver?.disconnect();dockObserver=null;observedDock=null;
+    lastMessageScroller = null;
   }
   const CODE_ICON_TAGS = new Set(['svg', 'path', 'rect', 'circle', 'polygon', 'line', 'polyline', 'g']);
   function isPaintedSvgPaint(value) {
@@ -1489,11 +1495,21 @@
     const firstTurn = aTurns[0] || uTurns[0];
     if (firstTurn) messageScroller = adapter.scrollContainer(firstTurn);
     if (!isNativePalette) {
+      for (const element of adapter.canvasShellSurfaces?.(nextPrimary, messageScroller, composer) || []) add(element, 'data-op-canvas-shell');
+      add(adapter.rightSidePanel?.(nextPrimary, messageScroller, composer) || null, 'data-op-side-panel');
       for (const element of adapter.codeSurfaces?.() || []) add(element,'data-op-code-surface');
       for (const element of adapter.codeHeaders?.() || []) {
         add(element,'data-op-code-header');
         markCodeHeaderSvgIcons(element, add, paletteKey);
       }
+      const grid = composer ? adapter.composerGrid?.(composer) : null;
+      const modelTrigger = adapter.modelSelectorTrigger?.() || null;
+      const compactSingleLine = Boolean(composer && adapter.isCompactSingleLineComposer?.(composer, grid, modelTrigger));
+      const isFlexColumnScroller = node => {
+        if (!node || typeof getComputedStyle !== 'function') return false;
+        const cs = getComputedStyle(node);
+        return Boolean(cs && /flex/.test(cs.display || '') && /^column/.test(cs.flexDirection || ''));
+      };
       if (!isHome) {
         dockHost = adapter.composerScrimSurface?.(composer) || null;
         threadFooter = !dockHost ? (adapter.threadFooterLayer?.(composer) || null) : null;
@@ -1513,7 +1529,8 @@
             nextThreadScroller = scroller;
           }
         }
-        if (adapter.usesScrollerAlphaFade && Adapters.isIndependentMessageScroller(scroller, composer, dockHost)) {
+        const skipOverlaidFade = isOverlaid && (compactSingleLine || isFlexColumnScroller(scroller));
+        if (adapter.usesScrollerAlphaFade && !skipOverlaidFade && Adapters.isIndependentMessageScroller(scroller, composer, dockHost)) {
           nextAlphaFadeScroller = scroller;
           nextAlphaFadeDock = dockHost;
           add(scroller, 'data-op-scroller-fade');
@@ -1527,13 +1544,16 @@
       }
       if (cfg.composerRestyle) {
         add(composer,'data-op-composer-surface');
-        // v0.3.1 #19 two-row composer: the host grid is rearranged by CSS only, never re-parented.
-        // Structural slots (unnamed ChatGPT grid, review fix P1) mark the existing grid children.
-        const grid = adapter.composerGrid?.(composer);
-        add(grid?.element,'data-op-composer-grid');
-        for (const element of adapter.composerEmptyHeaders?.(composer, grid) || []) add(element, 'data-op-composer-header-empty');
+        // v0.3.1 #19 / v0.4.6 #59: host grid is rearranged by CSS only, never re-parented.
+        // Dots single-line composers without Model Capsule stay compact single-line; standard composers use two-row.
+        if (compactSingleLine) {
+          add(composer, 'data-op-composer-compact');
+          add(grid?.element, 'data-op-composer-compact-grid');
+        } else {
+          add(grid?.element,'data-op-composer-grid');
+          for (const element of adapter.composerEmptyHeaders?.(composer, grid) || []) add(element, 'data-op-composer-header-empty');
+        }
         for (const [slot, element] of Object.entries(grid?.slots || {})) add(element,`data-op-composer-${slot}`);
-        const modelTrigger = adapter.modelSelectorTrigger?.() || null;
         const toolbar = adapter.composerToolbar?.(grid?.trailing, modelTrigger) || grid?.trailing || null;
         add(toolbar,'data-op-composer-toolbar');
         add(adapter.composerAddTrigger?.(composer),'data-op-composer-add');
@@ -1610,6 +1630,7 @@
     }
     dockOverlaidHost = nextOverlaidDock; dockScroller = nextThreadScroller;
     alphaFadeScroller = nextAlphaFadeScroller; alphaFadeDock = nextAlphaFadeDock;
+    lastMessageScroller = state.messageScroller || null;
     const home = String(isHome);
     setAttr(document.documentElement, 'data-op-home', home);
     setAttr(document.documentElement, 'data-op-visibility', document.hidden?'hidden':'visible');
@@ -1677,10 +1698,26 @@
    * `standard`, a disabled site and stop restore both variables, restoring the native width. */
   let readingWidth='';
   function syncReadingWidth(precomputedRect) {
-    const mainWidth = enabled && primarySurface?.isConnected
-      ? (precomputedRect ? precomputedRect.width : primarySurface.getBoundingClientRect().width)
-      : 0;
-    const target=mainWidth ? Adapters.contentWidthTarget(adapter.contentWidth?.native,cfg.contentWidth,mainWidth,global.innerWidth||0) : null;
+    const primaryRect = enabled && primarySurface?.isConnected
+      ? (precomputedRect || primarySurface.getBoundingClientRect())
+      : null;
+    const panel = primaryRect && primaryRect.width > 0 && typeof adapter.rightSidePanel === 'function'
+      ? adapter.rightSidePanel(primarySurface, lastMessageScroller, null)
+      : null;
+    const panelRect = panel?.getBoundingClientRect?.() || null;
+    const scrollerRect = panelRect && lastMessageScroller?.isConnected
+      ? lastMessageScroller.getBoundingClientRect?.() || null
+      : null;
+    const target = primaryRect
+      ? Adapters.computeReadingWidthMetrics({
+          nativeWidth: adapter.contentWidth?.native,
+          preset: cfg.contentWidth,
+          primaryRect,
+          panelRect,
+          scrollerRect,
+          viewportWidth: global.innerWidth || 0
+        })
+      : null;
     const next=target ? `${target.width}px ${target.shift}px` : '';
     if (next===readingWidth || !document.documentElement) return false;
     readingWidth=next;
@@ -1763,6 +1800,8 @@
     const composerVisible = composerCard && (typeof Adapters.isVisible !== 'function' || Adapters.isVisible(composerCard));
     const composerRect = composerVisible ? composerCard.getBoundingClientRect() : null;
     const railRect = rail && rail.isConnected ? rail.getBoundingClientRect() : null;
+    const sidePanel = primarySurface?.isConnected ? (adapter.rightSidePanel?.(primarySurface, lastMessageScroller, composer) || null) : null;
+    const sidePanelRect = sidePanel?.isConnected ? sidePanel.getBoundingClientRect() : null;
     const cornerObstacles = adapter.cornerFloatingObstacles?.(composer) || [];
     return Adapters.computeDockAvoidance({
       viewport: { width: vw, height: vh },
@@ -1771,6 +1810,7 @@
       baseBottom,
       composerRect,
       railRect,
+      sidePanelRect,
       cornerObstacles,
       gap: 10
     });
@@ -1840,7 +1880,7 @@
     syncAllGeometry({ includeReadingWidth });
   }
   const primaryResized = entries => handleObservedResize(primaryResizeState, entries, true);
-  const dockResized = entries => handleObservedResize(dockResizeState, entries, false);
+  const dockResized = entries => handleObservedResize(dockResizeState, entries, true);
   function syncAmbientDom() {
     if (lostOwnership()) return;
     const needed=(cfg.ambientIntensity>0 && (cfg.ambientStyle!=='none' || cfg.ambientTexture!=='off')) || cfg.semanticAura;
@@ -2014,7 +2054,7 @@
       observedBody=document.body;
       observerCapturesOldValue = Boolean(cfg.streamChoreography && motionAllowed());
       if(observedBody) {
-        observer.observe(observedBody,{childList:true,subtree:true,characterData:true,characterDataOldValue:observerCapturesOldValue,attributes:true,attributeFilter:['hidden','open','class','aria-hidden','aria-expanded','aria-current','aria-selected','data-active','data-is-streaming']});
+        observer.observe(observedBody,{childList:true,subtree:true,characterData:true,characterDataOldValue:observerCapturesOldValue,attributes:true,attributeFilter:['hidden','open','class','aria-hidden','aria-expanded','aria-current','aria-selected','data-active','data-is-streaming','data-selected-reasoning-effort']});
         documentObserver.observe(observedBody,{attributes:true,attributeFilter:['class','data-theme']});
       }
     }

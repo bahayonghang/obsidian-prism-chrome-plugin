@@ -26,7 +26,12 @@ test('each site declares its native reading width and the elements that actually
   // Probe 2026-11-22: ChatGPT text column 48rem (808px transcript = 48rem + 2 × 20px); Gemini blocks 708px.
   assert.equal(chatgpt.native, 768);
   assert.equal(gemini.native, 708);
-  assert.deepEqual(chatgpt.targets, ['main', '[class*="transcriptContent"]'], 'ChatGPT: bridges --thread-content-max-width on main and sizes transcriptContent');
+  assert.deepEqual(chatgpt.targets, [
+    'main',
+    '[class*="transcriptContent"]',
+    'main [class*="--thread-content-responsive-max-width"]',
+    'main [class*="--thread-content-responsive-max-width"] :has(> [data-turn-key]):not([class*="transcriptContent"])'
+  ], 'ChatGPT: bridges --thread-content-max-width on main / Dots responsive-max-width shell and sizes transcript / Dots message column');
   assert.deepEqual(chatgpt.userTurnTargets, [
     '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
     '[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])',
@@ -46,8 +51,9 @@ test('each site declares its native reading width and the elements that actually
     '#thread-bottom > form[data-chatgpt-composer]',
     '[data-thread-composer-backdrop="true"]',
     '[data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer])',
-    '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]'
-  ], 'ChatGPT: dock containers and Thread Footer [data-thread-composer-backdrop] bridge reading width onto composer wrappers');
+    '[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]',
+    'main [class*="--thread-content-responsive-max-width"] :has(> form[data-chatgpt-composer]):not([data-thread-composer-backdrop="true"]):not([data-thread-composer-backdrop="true"] *):not(#thread-bottom):not(#thread-bottom *)'
+  ], 'ChatGPT: dock containers, Thread Footer [data-thread-composer-backdrop], and Dots responsive-max-width composer wrapper bridge reading width');
   assert.deepEqual(gemini.targets, [
     'chat-window',
     '.md-content > *',
@@ -99,6 +105,11 @@ test('standard adds no override; full reserves a left edge and the Conversation 
   assert.deepEqual(target(768, 'full', 600, 860), { width: 568, shift: 0 });
   assert.deepEqual(target(708, 'wide', 548, 860), { width: 516, shift: 0 });
   assert.equal(A.contentWidthTarget(768, 'full', 0, 860), null, 'no main area, no override');
+  // v0.4.6 #59: optional rightReserve lets Dots with an open right profile panel use symmetric 20px margins.
+  assert.deepEqual(target(768, 'full', 920, 1540, { rightReserve: 20 }), { width: 880, shift: 0 });
+  assert.deepEqual(target(768, 'wide', 920, 1540, { rightReserve: 20 }), { width: 824, shift: 0 });
+  assert.deepEqual(target(768, 'full', 1087, 1707, { rightReserve: 20 }), { width: 1047, shift: 0 });
+  assert.deepEqual(target(768, 'wide', 1087, 1707, { rightReserve: 20 }), { width: 907.5, shift: 0 });
 });
 
 /* Static guard (declaration <-> CSS sync), not a rendering check: styles/host-*.css cannot read the adapter, so their
