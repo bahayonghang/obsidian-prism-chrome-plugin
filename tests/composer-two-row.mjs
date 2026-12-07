@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { controlGeometry, decodePNG, channelGap } from './measure.mjs';
-import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, applyChatGPTDotsView, applyChatGPTNextGenHome, applyChatGPTWorkUtilityDrawer } from './live-fixtures.mjs';
+import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, applyChatGPTDotsView, applyChatGPTNextGenHome, applyChatGPTWorkUtilityDrawer, applyGeminiExpandedComposer } from './live-fixtures.mjs';
 
 /** The element that visibly paints the Composer Surface card on each host. */
 const CARD = { chatgpt: '[data-composer-layout]', gemini: '.text-input-field' };
@@ -1023,6 +1023,7 @@ export async function checkTwoRowComposer(suite) {
   await checkChatGPTWorkModelCapsule(suite);
   await checkChatGPTDotsComposer(suite);
   await checkChatGPTWorkUtilityDrawer(suite);
+  await checkGeminiExpandedComposer(suite);
 }
 
 /**
@@ -2173,5 +2174,223 @@ async function checkChatGPTWorkUtilityDrawer(suite) {
     assert.equal(await page.locator('[data-op-composer-drawer="true"],[data-op-composer-drawer-surface="true"]').count(), 0, `${engine} chatgpt next-gen Home Chat: zero Work drawer marks`);
     await page.evaluate(() => ObsidianPrismRuntime.stop());
     assert.deepEqual(errors, []);
+  });
+}
+
+/**
+ * 2026-12-07 Gemini expanded/attachment composer regression guard: verifies that host
+ * `container-type: inline-size` on `.leading-actions-wrapper.has-model-picker`, nested
+ * `simplified-input-menu` / `.simplified-input-menu-container` start margins, and wrapped
+ * `.model-picker-container > bard-mode-switcher > .pill-ui-logo-container` (`inset-inline-start: 0.625rem`)
+ * never collapse column 1 to 0px or overlap `+` with `Model Capsule`, while staying aligned with toolbox chips,
+ * narrow/wide widths, single-line <-> expanded transitions, and zero-residue reversibility.
+ */
+async function checkGeminiExpandedComposer(suite) {
+  const { engine, artifacts } = suite;
+  const host = 'gemini';
+  const s = LIVE_SELECTORS.gemini;
+
+  const readExpandedMetrics = page => page.evaluate(({ addSel, modelSel }) => {
+    const field = document.querySelector('input-area-v2 .text-input-field');
+    const leading = field?.querySelector('.leading-actions-wrapper');
+    const trailing = field?.querySelector('.trailing-actions-wrapper');
+    const modelItem = field?.querySelector('.model-picker-container');
+    const switcher = field?.querySelector('bard-mode-switcher');
+    const pillLogo = field?.querySelector('.pill-ui-logo-container');
+    const addBtn = field?.querySelector(addSel);
+    const modelBtn = field?.querySelector(modelSel);
+    const chip = field?.querySelector('.toolbox-drawer-item-button');
+    const round = n => Math.round(n * 10) / 10;
+    const box = el => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: round(r.left), right: round(r.right), top: round(r.top), bottom: round(r.bottom), width: round(r.width), height: round(r.height), centerX: round((r.left + r.right) / 2), centerY: round((r.top + r.bottom) / 2) };
+    };
+    const fcs = field ? getComputedStyle(field) : null;
+    const lcs = leading ? getComputedStyle(leading) : null;
+    const swcs = switcher ? getComputedStyle(switcher) : null;
+    const firstCol = fcs ? parseFloat((fcs.gridTemplateColumns || '').trim().split(/\s+/)[0]) : NaN;
+    const cardBox = box(field);
+    const cardInnerLeft = field ? round(cardBox.left + parseFloat(fcs.borderLeftWidth) + parseFloat(fcs.paddingLeft)) : NaN;
+    const addBox = box(addBtn);
+    const modelBox = box(modelBtn);
+    const chipBox = box(chip);
+    const hitMatches = (x, y, target) => {
+      if (!target) return false;
+      const hit = document.elementFromPoint(x, y);
+      return Boolean(hit && (hit === target || target.contains(hit)));
+    };
+    return {
+      card: cardBox,
+      cardInnerLeft,
+      firstCol: round(firstCol),
+      gridCols: fcs?.gridTemplateColumns || '',
+      leading: box(leading),
+      leadingContainerType: lcs?.containerType || '',
+      trailing: box(trailing),
+      modelItem: box(modelItem),
+      modelItemAttr: modelItem?.getAttribute('data-op-model-capsule-item') || null,
+      switcherDisplay: swcs?.display || '',
+      switcherMarginStart: swcs?.marginInlineStart || '',
+      pillLogo: box(pillLogo),
+      add: addBox,
+      model: modelBox,
+      chip: chipBox,
+      gapAddToModel: addBox && modelBox ? round(modelBox.left - addBox.right) : NaN,
+      gapChipToModel: chipBox && modelBox ? round(modelBox.left - chipBox.right) : NaN,
+      hitAddCenter: addBox ? hitMatches(addBox.centerX, addBox.centerY, addBtn) : false,
+      hitAddRightThird: addBox ? hitMatches(addBox.left + addBox.width * 0.78, addBox.centerY, addBtn) : false,
+      hitModelCenter: modelBox ? hitMatches(modelBox.centerX, modelBox.centerY, modelBtn) : false,
+      hitChipCenter: chipBox ? hitMatches(chipBox.centerX, chipBox.centerY, chip) : null
+    };
+  }, { addSel: s.add, modelSel: s.model });
+
+  await onLiveFixture(suite, host, { failure: 'gemini-expanded-composer-failure', initial: { themeMode: 'dark' } }, async ({ page, errors }) => {
+    await applyGeminiExpandedComposer(page, { enabled: true, withToolboxChip: false });
+
+    // Native baseline before extension: container-type: inline-size sits inside native 1fr leading tracks with no overlap.
+    const nativeMetrics = await readExpandedMetrics(page);
+    assert.equal(nativeMetrics.leadingContainerType, 'inline-size', `${engine} gemini expanded native: leading-actions-wrapper uses container-type: inline-size`);
+    assert.ok(nativeMetrics.leading.width > 200, `${engine} gemini expanded native: leading track occupies native 1fr width (got ${nativeMetrics.leading.width}px)`);
+    assert.ok(nativeMetrics.gapAddToModel > 100, `${engine} gemini expanded native: + and model button do not overlap (gap=${nativeMetrics.gapAddToModel}px)`);
+
+    const nativeSnapshot = await cardSnapshot(page, host, { geometry: true });
+    await rememberHostNodes(page);
+
+    await injectExtension(page, suite);
+
+    for (const [theme, palette] of [['dark', 'warm'], ['dark', 'obsidian'], ['light', 'alabaster'], ['light', 'crystal']]) {
+      const label = `${engine} gemini expanded ${theme} (${palette})`;
+      const paletteKey = theme === 'dark' ? 'palette' : 'lightPreset';
+      await patchConfig(page, { themeMode: theme, [paletteKey]: palette });
+      await page.waitForFunction(([t, p]) =>
+        document.documentElement.getAttribute('data-op-scheme') === t &&
+        document.documentElement.getAttribute('data-op-effective-palette') === p,
+        [theme, palette]);
+      await waitForShape(page, host, 'two-row', label);
+
+      const m = await readExpandedMetrics(page);
+      assert.equal(m.leadingContainerType, 'normal', `${label}: inline-size containment neutralized`);
+      assert.ok(m.leading.width >= 29.5, `${label}: leading-actions-wrapper does not collapse to 0px (got ${m.leading.width}px)`);
+      assert.ok(m.firstCol >= 29.5, `${label}: grid first column preserves + width (got ${m.gridCols})`);
+      assert.ok(m.gapAddToModel >= 6 && m.gapAddToModel <= 10, `${label}: zero overlap and crisp ~8px gap between + and Model Capsule (got ${m.gapAddToModel}px)`);
+      assert.ok(Math.abs(m.add.left - m.cardInnerLeft) <= 2, `${label}: + aligns flush with card inner left edge (${m.add.left} vs ${m.cardInnerLeft})`);
+      assert.ok(Math.abs(m.add.centerY - m.model.centerY) <= 3, `${label}: + and Model Capsule align vertically (diff=${Math.abs(m.add.centerY - m.model.centerY)}px)`);
+      assert.equal(m.modelItemAttr, 'true', `${label}: .model-picker-container carries data-op-model-capsule-item`);
+      assert.ok(m.switcherDisplay === 'flex' || m.switcherDisplay === 'inline-flex', `${label}: wrapped bard-mode-switcher receives flex alignment (got ${m.switcherDisplay})`);
+      assert.equal(m.switcherMarginStart, '0px', `${label}: wrapped bard-mode-switcher clears margin-inline-start`);
+      assert.ok(Math.abs(m.pillLogo.left - m.modelItem.left) <= 0.5, `${label}: .pill-ui-logo-container clears 0.625rem inset-inline-start shift (${m.pillLogo.left} vs ${m.modelItem.left})`);
+      assert.ok(m.model.right <= m.modelItem.right + 0.5, `${label}: Model Capsule stays inside .model-picker-container box (${m.model.right} vs ${m.modelItem.right})`);
+      assert.equal(m.hitAddCenter, true, `${label}: + center is clickable`);
+      assert.equal(m.hitAddRightThird, true, `${label}: + right third (former 18px overlap zone) hits + without Model Capsule occlusion`);
+      assert.equal(m.hitModelCenter, true, `${label}: Model Capsule center is clickable`);
+      await assertHostNodesUnchanged(page, label);
+
+      if (palette === 'obsidian') {
+        await page.screenshot({ path: path.join(artifacts, `${engine}-gemini-expanded-composer.png`), caret: 'initial' });
+      }
+    }
+
+    // Narrow 360px and wide preset checks (obsidian) without mutating host node structure.
+    await patchConfig(page, { themeMode: 'dark', palette: 'obsidian', contentWidth: 'wide' });
+    await page.waitForFunction(() =>
+      document.documentElement.getAttribute('data-op-effective-palette') === 'obsidian' &&
+      document.documentElement.getAttribute('data-op-content-width') === 'wide');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const wideM = await readExpandedMetrics(page);
+    assert.ok(wideM.card.width > 700, `${engine} gemini expanded wide: composer widens under wide preset (got ${wideM.card.width}px)`);
+    assert.ok(wideM.gapAddToModel >= 6 && wideM.gapAddToModel <= 10, `${engine} gemini expanded wide: gap stays ~8px (got ${wideM.gapAddToModel}px)`);
+    assert.equal(wideM.hitAddRightThird, true, `${engine} gemini expanded wide: + right third stays clickable`);
+
+    await patchConfig(page, { contentWidth: 'standard' });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-op-content-width') === 'standard');
+    await page.evaluate(() => { document.querySelector('.input-area-container').style.maxWidth = '360px'; });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const narrowM = await readExpandedMetrics(page);
+    assert.ok(narrowM.card.width <= 362, `${engine} gemini expanded narrow: composer constrained to 360px (got ${narrowM.card.width}px)`);
+    assert.ok(narrowM.leading.width >= 29.5 && narrowM.add.width >= 29.5, `${engine} gemini expanded narrow: + never collapses below 30px`);
+    assert.ok(narrowM.gapAddToModel >= 6 && narrowM.gapAddToModel <= 10, `${engine} gemini expanded narrow: gap stays ~8px (got ${narrowM.gapAddToModel}px)`);
+    assert.ok(narrowM.model.right <= narrowM.card.right + 1 && narrowM.trailing.right <= narrowM.card.right + 1, `${engine} gemini expanded narrow: controls stay inside card`);
+    await page.evaluate(() => {
+      const box = document.querySelector('.input-area-container');
+      box.style.removeProperty('max-width');
+      if (!box.getAttribute('style')?.trim()) box.removeAttribute('style');
+    });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // Full zero-residue restoration across every off switch and stop().
+    for (const [name, off, on] of [
+      ['composerRestyle off', { composerRestyle: false }, { composerRestyle: true }],
+      ['Native Palette', { palette: 'host' }, { palette: 'obsidian' }],
+      ['site disabled', { enableGemini: false }, { enableGemini: true }],
+      ['extension disabled', { enabled: false }, { enabled: true }]
+    ]) {
+      await patchConfig(page, off);
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('input-area-v2 .leading-actions-wrapper')).containerType === 'inline-size');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const restored = await readExpandedMetrics(page);
+      assert.equal(restored.leadingContainerType, 'inline-size', `${engine} gemini expanded ${name}: restores native container-type: inline-size`);
+      assert.ok(restored.leading.width > 200, `${engine} gemini expanded ${name}: restores native leading 1fr width`);
+      if (name === 'composerRestyle off' || name === 'Native Palette') {
+        assert.deepEqual(await cardSnapshot(page, host), await stripGeometry(nativeSnapshot), `${engine} gemini expanded ${name}: zero attribute/layout residue`);
+      } else {
+        assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} gemini expanded ${name}: exact native geometry restored`);
+      }
+      await patchConfig(page, on);
+      await waitForShape(page, host, 'two-row', `${engine} gemini expanded ${name} back on`);
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('input-area-v2 .leading-actions-wrapper')).containerType === 'inline-size');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.locator('[data-op-composer-grid="true"],[data-op-composer-add="true"],[data-op-model-capsule="true"],[data-op-model-capsule-item="true"]').count(), 0, `${engine} gemini expanded stop(): zero composer marks left`);
+    assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} gemini expanded stop(): exact native composer restored`);
+    await assertHostNodesUnchanged(page, `${engine} gemini expanded stop()`);
+    assert.deepEqual(errors, []);
+  });
+
+  // Toolbox chip coexistence & single-line <-> expanded horizontal stability check.
+  await onLiveFixture(suite, host, { failure: 'gemini-expanded-chip-failure', initial: { themeMode: 'dark', palette: 'obsidian' } }, async ({ page, errors }) => {
+    await injectExtension(page, suite);
+    await waitForShape(page, host, 'two-row', `${engine} gemini single-line baseline`);
+    const singleM = await readExpandedMetrics(page);
+    const singleOffset = Math.round((singleM.add.left - singleM.cardInnerLeft) * 10) / 10;
+
+    await applyGeminiExpandedComposer(page, { enabled: true, withToolboxChip: false });
+    await page.evaluate(() => ObsidianPrismRuntime.refresh());
+    await page.waitForFunction(() => document.querySelector('input-area-v2 .model-picker-container')?.getAttribute('data-op-model-capsule-item') === 'true');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const expNoChip = await readExpandedMetrics(page);
+    const expOffset = Math.round((expNoChip.add.left - expNoChip.cardInnerLeft) * 10) / 10;
+    assert.ok(Math.abs(expOffset - singleOffset) <= 1, `${engine} gemini single<->expanded: + stays horizontally stable (${singleOffset}px vs ${expOffset}px)`);
+    assert.ok(expNoChip.gapAddToModel >= 6 && expNoChip.gapAddToModel <= 10, `${engine} gemini expanded after toggle: gap stays ~8px (${expNoChip.gapAddToModel}px)`);
+
+    await applyGeminiExpandedComposer(page, { enabled: true, withToolboxChip: true });
+    await page.evaluate(() => ObsidianPrismRuntime.refresh());
+    await page.waitForFunction(() =>
+      document.querySelector('input-area-v2 .model-picker-container')?.getAttribute('data-op-model-capsule-item') === 'true' &&
+      document.querySelector('input-area-v2 .toolbox-drawer-item-button')?.getAttribute('data-op-composer-chip') === 'true');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    for (const [label, maxW] of [['660px with toolbox chip', null], ['360px narrow with toolbox chip', '360px']]) {
+      await page.evaluate(w => {
+        const box = document.querySelector('.input-area-container');
+        if (w) box.style.maxWidth = w;
+        else box.style.removeProperty('max-width');
+      }, maxW);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const cm = await readExpandedMetrics(page);
+      assert.ok(cm.leading.width > 100, `${engine} gemini expanded ${label}: leading column expands for + and chip (got ${cm.leading.width}px)`);
+      assert.ok(cm.add.width >= 29.5, `${engine} gemini expanded ${label}: + keeps full 30px width`);
+      assert.ok(cm.chip.left >= cm.add.right - 0.5, `${engine} gemini expanded ${label}: chip sits right of +`);
+      assert.ok(cm.gapChipToModel >= 6, `${engine} gemini expanded ${label}: Model Capsule sits clear of chip (gap=${cm.gapChipToModel}px)`);
+      assert.ok(cm.model.right <= cm.card.right + 1 && cm.trailing.right <= cm.card.right + 1, `${engine} gemini expanded ${label}: controls stay inside card`);
+      assert.equal(cm.hitAddCenter, true, `${engine} gemini expanded ${label}: + is clickable`);
+      assert.equal(cm.hitChipCenter, true, `${engine} gemini expanded ${label}: toolbox chip is clickable`);
+      assert.equal(cm.hitModelCenter, true, `${engine} gemini expanded ${label}: Model Capsule is clickable`);
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} gemini expanded composer: container-type neutralized, 4 palettes, 8px gap, hit-test, toolbox chip, narrow/wide, reversible`);
   });
 }

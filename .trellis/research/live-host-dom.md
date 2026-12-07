@@ -218,3 +218,19 @@ Ego Browser 的深色首页中，外层 `[data-op-composer-surface="true"]` 绘�
 - 未在线上验证（`NOT_PROVEN`）：仓库内的 `tools/structure-probe.js` 本身仍未直接在真实登录页面运行（2026-11-24 与 2026-11-30 实测均来自临时只读探针采样）；v0.4.4、侧栏激活高亮升级、v0.4.5、v0.4.6 及本次 **v0.4.7（#61–#65）全部修复仅在离线探针夹具完成 Chromium / Firefox 双引擎验收**。其中真实登录会话复看状态严格标注如下：
   - **Ego Lite（`v0.4.7` `dist/chrome`）**：`NOT_PROVEN`（只读检查确认 Ego Lite 进程在线且仅存在用户持有的默认任务空间 `spaceId: 0`，未在不打扰用户会话/不修改浏览器配置的前提下强制接管或重载扩展；且主工作区 `dist/chrome/manifest.json` 仍为 `0.4.6`，尚未加载隔离集成分支新构建的 `0.4.7` `dist/chrome`）。
   - **Firefox / Floorp（`v0.4.7` `dist/firefox`）**：`NOT_PROVEN`（需所有者在已登录会话中临时加载 `dist/firefox/manifest.json`，并按需在 DevTools 中手动执行 `tools/structure-probe.js` 复核 Chat / Work / 对话页 / Dots 在 `standard` / `wide` / `full` 下的宽度居中、Work 抽屉零重叠与 Dots 紧凑单行外观）。
+
+## 2026-12-07 线上实测（Gemini 展开/附件态 `+` 与 `Model Capsule` 重叠修复）
+
+来源：2026-12-07 在已登录 `gemini.google.com/app` 页面中通过 `ego-browser` 运行的只读结构、计算样式与同帧 CSS A/B 采样（零正文读取、零个人标识、不以哈希类名作为选择器）。
+
+### 实测事实
+
+- **展开/附件态首列塌缩与 `18px` 重叠根因**：在 Gemini `lm-input-redesign` 输入框中，单行空输入时 `.text-input-field` 携带 `.simplified-input-area`（`leading-actions` 宽 `34px`，无尺寸隔离）；一旦粘贴附件（`.with-file-preview`）或输入多行展开（`.height-expanded-past-single-line.with-toolbox-drawer`），`.text-input-field` 移除 `.simplified-input-area`，切换为原生三列两行网格（`minmax(0px, 1fr) minmax(0px, 1fr) auto`，`"leading-actions leading-actions trailing-actions"`），同时宿主规则对 `.leading-actions-wrapper`（携带 `.has-model-picker`）施加 `container-type: inline-size`（仅用于 `@container (max-width: 420px)` / `(max-width: 320px)` 折叠 `connect-folder-button`、`share-screen-button` 与 `toolbox-drawer` 标签）。在扩展 `styles/host-gemini.css` 将首列覆写为 `auto` 后，`inline-size` 容器隔离使首列固有行内宽度归零（实测 `grid-template-columns: 0px 626.4px`，`.leading-actions-wrapper` 宽 `0px`），内部的 `30×30px` `+` 按钮受 `.simplified-input-menu-container` 的 `margin-inline-start: 0.375rem`（`6px`）推动向右溢出，而第二列 `trailing-actions` 在 `0px + 8px` 处紧接起排，与模型胶囊形成 `18px` 重叠。
+- **模型选择器包装层漂移与相对偏移**：线上 `.trailing-actions-wrapper.with-model-picker` 已在 `bard-mode-switcher` 外多包一层 `div.model-picker-container`（`data-op-model-capsule-item="true"` 落在该包装层而非 `bard-mode-switcher` 上），其内部 `.pill-ui-logo-container.under-input.gem-menu-redesign` 带有 `position: relative; inset-inline-start: 0.625rem`（`+10px` 视觉右偏），`button.input-area-switch` 带有 `margin-right: 4px`；`.leading-actions-wrapper` 与 `.simplified-input-menu-container` 在单行态（`2px + 2px`）与展开态（`0px + 6px`）下起始外边距不一致，导致切换时 `+` 横向跳动 `2px`，且展开态带有 `align-items: end`。
+
+### 已实现
+
+- **`styles/host-gemini.css`**：
+  - 将 `bard-mode-switcher` 的 `inline-flex` 规则扩展为 `:is(bard-mode-switcher[data-op-model-capsule-item="true"], [data-op-model-capsule-item="true"] bard-mode-switcher)`，新增 `[data-op-model-capsule-item="true"] .pill-ui-logo-container { inset-inline-start: 0 !important; }` 与 `[data-op-model-capsule="true"] { margin-inline: 0 !important; }`；
+  - 在 `[data-op-composer-grid="true"]` 下的首列容器（`:is([data-op-composer-leading="true"], .leading-actions-wrapper, :has([data-op-composer-add="true"]))`）施加 `container-type: normal !important; min-width: 30px !important; align-items: center !important; margin-inline-start: 0 !important;` 并归零 `:is(simplified-input-menu, .simplified-input-menu-container)` 的 `margin-inline-start`，在单行态与展开态下均保持 `+` 贴齐卡片内左缘且与 `Model Capsule` 严格相距 `8px`。
+- **离线回归夹具与验证**：`tests/live-fixtures.mjs` 新增 `applyGeminiExpandedComposer`，`tests/composer-two-row.mjs` 新增 `checkGeminiExpandedComposer`，在 Chromium 与 Firefox 双引擎离线夹具上覆盖四配色、点击命中（含原 `18px` 重叠区）、`toolbox-drawer` 芯片共存、`360px` 窄宽与 `wide` 预设、单行/展开切换横向稳定及全开关/`stop()` 零残留还原；线上实机已通过同帧 CSS A/B 验证（重新加载重建后的 `dist/chrome` 扩展包仍需所有者在浏览器扩展页手动确认）。

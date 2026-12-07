@@ -842,6 +842,161 @@ export async function applyChatGPTWorkUtilityDrawer(page, { enabled = true, mode
   });
 }
 
+/**
+ * Rebuilds the 2026-12-07 live Gemini `lm-input-redesign` expanded / attachment composer structure on
+ * gemini-live.html (`enabled: false` restores the default single-line fixture): removes `.simplified-input-area`,
+ * applies `.height-expanded-past-single-line.with-toolbox-drawer` with the native 3-column two-row grid and
+ * `container-type: inline-size` on `.leading-actions-wrapper.has-model-picker`, wraps `+` inside
+ * `simplified-input-menu > .simplified-input-menu-container` (plus optional `toolbox-drawer` chip), and wraps
+ * `bard-mode-switcher` inside `.model-picker-container` with `.pill-ui-logo-container.under-input.gem-menu-redesign`
+ * (`inset-inline-start: 0.625rem`) and `button.input-area-switch` (`margin-right: 4px`).
+ */
+export async function applyGeminiExpandedComposer(page, { enabled = true, withToolboxChip = false } = {}) {
+  await page.evaluate(({ enabled, withToolboxChip }) => {
+    const field = document.querySelector('input-area-v2 .text-input-field');
+    const leading = field?.querySelector('.leading-actions-wrapper');
+    const trailing = field?.querySelector('.trailing-actions-wrapper');
+    const switcher = trailing?.querySelector('bard-mode-switcher');
+    if (!field || !leading || !trailing || !switcher) return;
+
+    const store = window.__prismGeminiExpandedFixture || (window.__prismGeminiExpandedFixture = {});
+    const restore = () => {
+      if (!store.active) return;
+      store.styleEl?.remove();
+      store.styleEl = null;
+      if (store.addBtn && leading) {
+        leading.replaceChildren(store.addBtn);
+      }
+      if (store.modelBtn && switcher) {
+        store.modelBtn.className = store.savedModelBtnClass;
+        switcher.replaceChildren(store.modelBtn);
+      }
+      if (store.modelPickerWrap && store.modelPickerWrap.isConnected) {
+        store.modelPickerWrap.replaceWith(switcher);
+      }
+      field.className = store.savedFieldClass;
+      leading.className = store.savedLeadingClass;
+      trailing.className = store.savedTrailingClass;
+      store.modelPickerWrap = null;
+      store.active = false;
+    };
+
+    restore();
+    if (!enabled) return;
+
+    const addBtn = leading.querySelector('button');
+    const modelBtn = switcher.querySelector('button');
+    if (!addBtn || !modelBtn) return;
+
+    store.addBtn = addBtn;
+    store.modelBtn = modelBtn;
+    store.savedFieldClass = field.className;
+    store.savedLeadingClass = leading.className;
+    store.savedTrailingClass = trailing.className;
+    store.savedModelBtnClass = modelBtn.className;
+
+    field.classList.remove('simplified-input-area');
+    field.classList.add('height-expanded-past-single-line', 'with-toolbox-drawer');
+    leading.classList.add('has-model-picker');
+    trailing.classList.add('with-model-picker');
+    modelBtn.classList.add('input-area-switch');
+
+    const sim = document.createElement('simplified-input-menu');
+    sim.className = 'simplified-input-menu';
+    const simc = document.createElement('div');
+    simc.className = 'simplified-input-menu-container';
+    const addSpan = document.createElement('span');
+    addSpan.append(addBtn);
+    const drawer = document.createElement('toolbox-drawer');
+    const drawerContainer = document.createElement('div');
+    drawerContainer.className = 'toolbox-drawer-container';
+    if (withToolboxChip) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'toolbox-drawer-item-button';
+      chip.textContent = 'Deep Research';
+      drawerContainer.append(chip);
+    }
+    drawer.append(drawerContainer);
+    simc.append(addSpan, drawer);
+    sim.append(simc);
+    leading.replaceChildren(sim);
+
+    const modelPickerWrap = document.createElement('div');
+    modelPickerWrap.className = 'model-picker-container';
+    switcher.replaceWith(modelPickerWrap);
+    modelPickerWrap.append(switcher);
+
+    const pillLogo = document.createElement('div');
+    pillLogo.className = 'pill-ui-logo-container gem-menu-redesign under-input';
+    pillLogo.setAttribute('role', 'group');
+    pillLogo.append(modelBtn);
+    switcher.replaceChildren(pillLogo);
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = `
+      .text-input-field.with-toolbox-drawer:not(.simplified-input-area) {
+        display: grid;
+        grid-template: "file-preview file-preview file-preview" "text-input text-input text-input" "leading-actions leading-actions trailing-actions" 1fr / minmax(0px, 1fr) minmax(0px, 1fr) auto;
+        column-gap: 8px;
+      }
+      .text-input-field.with-toolbox-drawer:not(.simplified-input-area) .leading-actions-wrapper {
+        container-type: inline-size;
+        display: flex;
+        align-items: end;
+        gap: 8px;
+      }
+      simplified-input-menu {
+        display: block;
+        min-width: 0px;
+      }
+      .simplified-input-menu-container {
+        display: flex;
+        align-items: center;
+        margin-inline-start: 0.375rem;
+      }
+      .simplified-input-menu-container > span {
+        display: flex;
+        align-items: center;
+      }
+      toolbox-drawer {
+        display: block;
+        min-width: 0%;
+      }
+      .toolbox-drawer-container {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .toolbox-drawer-container:not(:empty) {
+        margin-inline-start: 8px;
+      }
+      .model-picker-container {
+        display: flex;
+        align-items: center;
+        min-width: 10px;
+        min-height: 10px;
+      }
+      .pill-ui-logo-container.under-input.gem-menu-redesign {
+        display: flex;
+        flex-direction: column;
+        gap: 0px;
+        position: relative;
+        inset-inline-start: 0.625rem;
+      }
+      button.input-area-switch {
+        margin-right: 4px;
+      }
+    `;
+    document.head.append(styleEl);
+
+    store.styleEl = styleEl;
+    store.modelPickerWrap = modelPickerWrap;
+    store.active = true;
+  }, { enabled, withToolboxChip });
+  await settle(page);
+}
+
 /** Sample regions around the Dots Composer Surface for pixel verification of the 78px opaque sibling band & canvas shells. */
 export async function dotsRegions(page) {
   return page.evaluate(({ composerSel, backdropSel, mainSel }) => {
