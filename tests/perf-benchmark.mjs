@@ -4,7 +4,7 @@
  *
  * Usage:
  *   node tests/perf-benchmark.mjs                # Run 1x & 25x report for both hosts
- *   node tests/perf-benchmark.mjs --assert       # Enforce v0.4.5 performance budgets
+ *   node tests/perf-benchmark.mjs --assert       # Enforce v0.4.5 + v0.4.8 performance budgets
  *   node tests/perf-benchmark.mjs --json         # Print machine-readable JSON only
  */
 import assert from 'node:assert/strict';
@@ -71,7 +71,11 @@ const BUDGETS_25X = Object.freeze({
   streamWallMs: 1350,
   streamMainThreadMs: 150,
   streamCloneNode: 0,
-  streamGcs: 5000
+  streamGcs: 5000,
+  // v0.4.8 #67: menu / popover / tooltip churn schedules zero full scans.
+  portalScans: 0,
+  // v0.4.8 #68 / #70: forced full style recalc with Prism CSS vs host-only CSS (measured 6.5x ChatGPT, 4.7x Gemini; +20%).
+  styleRecalcRatio: 8
 });
 
 async function profileHost(host, baseHtml, cloneCount) {
@@ -156,6 +160,27 @@ async function profileHost(host, baseHtml, cloneCount) {
         }
       };
     });
+
+    // #68: forced full-document style recalc (universal rule insert/remove) isolates selector-matching cost.
+    const measureStyleRecalc = async () => {
+      const m0 = await getMetricsRaw();
+      await page.evaluate(() => {
+        for (let i = 0; i < 20; i++) {
+          const style = document.createElement('style');
+          // A property-neutral universal rule: every element re-runs selector matching and cascade,
+          // but no computed value (and no var() dependency) changes.
+          style.textContent = '* { cursor: auto; }';
+          document.head.appendChild(style);
+          void document.body.offsetTop;
+          style.remove();
+          void document.body.offsetTop;
+        }
+      });
+      const m1 = await getMetricsRaw();
+      return { recalcs: m1.RecalcStyleCount - m0.RecalcStyleCount, recalcMs: +((m1.RecalcStyleDuration - m0.RecalcStyleDuration) * 1000).toFixed(2) };
+    };
+    const getMetricsRaw = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m => [m.name, m.value]));
+    const styleRecalcHost = await measureStyleRecalc();
 
     const cssStart = await page.evaluate(() => performance.now());
     for (const css of cssSources) await page.addStyleTag({ content: css });
@@ -256,6 +281,59 @@ async function profileHost(host, baseHtml, cloneCount) {
       return { withEstimate, withoutEstimate, formulasRendered };
     });
 
+    const styleRecalcPrism = await measureStyleRecalc();
+
+    // #67: portal overlay churn (menu open/close, ripple, focus classes, capsule aria-expanded) must not rescan.
+    const portalChurn = await page.evaluate(async () => {
+      const passes = () => window.ObsidianPrismRuntime.diagnostics().passes;
+      await new Promise(r => setTimeout(r, 400));
+      const before = passes();
+      const capsule = document.querySelector('[data-op-model-capsule="true"]');
+      let container = document.querySelector('.cdk-overlay-container');
+      for (let i = 0; i < 6; i++) {
+        if (!container) {
+          container = document.createElement('div');
+          container.className = 'cdk-overlay-container';
+          container.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:1000';
+          document.body.appendChild(container);
+        }
+        const pane = document.createElement('div');
+        pane.className = 'cdk-overlay-pane';
+        pane.style.cssText = 'position:absolute;left:40px;top:40px;pointer-events:auto';
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.className = 'mat-mdc-menu-panel';
+        for (let j = 0; j < 4; j++) {
+          const item = document.createElement('button');
+          item.setAttribute('role', 'menuitemradio');
+          item.textContent = 'Model ' + j;
+          menu.appendChild(item);
+        }
+        pane.appendChild(menu);
+        container.appendChild(pane);
+        if (capsule) {
+          capsule.setAttribute('aria-expanded', 'true');
+          capsule.classList.add('cdk-focused', 'cdk-mouse-focused');
+          const ripple = document.createElement('span');
+          ripple.className = 'mat-ripple';
+          capsule.appendChild(ripple);
+        }
+        await new Promise(r => setTimeout(r, 30));
+        menu.classList.add('mat-menu-panel-animations-enabled');
+        menu.firstElementChild.classList.add('active');
+        await new Promise(r => setTimeout(r, 30));
+        pane.remove();
+        if (capsule) {
+          capsule.setAttribute('aria-expanded', 'false');
+          capsule.classList.remove('cdk-focused', 'cdk-mouse-focused');
+          capsule.querySelector(':scope > .mat-ripple')?.remove();
+        }
+        await new Promise(r => setTimeout(r, 30));
+      }
+      await new Promise(r => setTimeout(r, 400));
+      return { scans: passes() - before, hasCapsule: Boolean(capsule) };
+    });
+
     const mScroll0 = await getMetrics();
     const scrollFrame = await page.evaluate(async host => {
       const scroller = document.querySelector('[data-op-thread-scroller="true"], [data-op-scroller-fade="true"], infinite-scroller, [data-testid="conversation-scroll-container"], main') || document;
@@ -301,6 +379,8 @@ async function profileHost(host, baseHtml, cloneCount) {
       scanWithEstimate: exactScan.withEstimate,
       scanWithoutEstimate: exactScan.withoutEstimate,
       scrollFrame: { ...scrollFrame, cdp: diff(mScroll0, mScroll1) },
+      portalChurn,
+      styleRecalc: { host: styleRecalcHost, prism: styleRecalcPrism, overheadMs: +(styleRecalcPrism.recalcMs - styleRecalcHost.recalcMs).toFixed(2), ratio: +(styleRecalcPrism.recalcMs / Math.max(0.01, styleRecalcHost.recalcMs)).toFixed(2) },
       streamBurst: { ...streamBurst, cdp: diff(mStream0, mStream1) }
     };
   } finally {
@@ -324,6 +404,8 @@ if (jsonOnly) {
     console.log(`  scan+E: ${r.scanWithEstimate?.ms}ms | gCS=${r.scanWithEstimate?.counts.gcs} | qsa=${r.scanWithEstimate?.counts.qsa} | clone=${r.scanWithEstimate?.counts.cloneNode} | setAttr=${r.scanWithEstimate?.counts.setAttr} | rmAttr=${r.scanWithEstimate?.counts.removeAttr}`);
     console.log(`  scan-E: ${r.scanWithoutEstimate?.ms}ms | gCS=${r.scanWithoutEstimate?.counts.gcs} | setAttr=${r.scanWithoutEstimate?.counts.setAttr} | rmAttr=${r.scanWithoutEstimate?.counts.removeAttr}`);
     console.log(`  scroll: ${r.scrollFrame.ms}ms (main=${scrollMainMs}ms: script=${r.scrollFrame.cdp.scriptMs}ms, recalc=${r.scrollFrame.cdp.recalcMs}ms, layout=${r.scrollFrame.cdp.layoutMs}ms) | gCS=${r.scrollFrame.counts.gcs} | gBCR=${r.scrollFrame.counts.gbcr} | setAttr=${r.scrollFrame.counts.setAttr} | rmAttr=${r.scrollFrame.counts.removeAttr}`);
+    console.log(`  portal: scans=${r.portalChurn.scans} (capsule=${r.portalChurn.hasCapsule})`);
+    console.log(`  recalc: host=${r.styleRecalc.host.recalcMs}ms/${r.styleRecalc.host.recalcs} | +prism=${r.styleRecalc.prism.recalcMs}ms/${r.styleRecalc.prism.recalcs} | overhead=${r.styleRecalc.overheadMs}ms (x${r.styleRecalc.ratio})`);
     console.log(`  stream: burst=${r.streamBurst.burstMs}ms / settle=${r.streamBurst.wallMs}ms (script=${r.streamBurst.cdp.scriptMs}ms, recalc=${r.streamBurst.cdp.recalcMs}ms) | gCS=${r.streamBurst.counts.gcs} | clone=${r.streamBurst.counts.cloneNode}`);
   }
 }
@@ -346,6 +428,8 @@ if (shouldAssert) {
     const streamMainMs = +(r.streamBurst.cdp.scriptMs + r.streamBurst.cdp.recalcMs + r.streamBurst.cdp.layoutMs).toFixed(2);
     assert.ok(streamMainMs <= BUDGETS_25X.streamMainThreadMs, `${tag}: stream main-thread ${streamMainMs}ms > ${BUDGETS_25X.streamMainThreadMs}ms`);
     assert.equal(r.streamBurst.counts.cloneNode, BUDGETS_25X.streamCloneNode, `${tag}: stream cloneNode ${r.streamBurst.counts.cloneNode} !== 0`);
+    assert.ok(r.styleRecalc.ratio <= BUDGETS_25X.styleRecalcRatio, `${tag}: Prism style recalc ratio x${r.styleRecalc.ratio} > x${BUDGETS_25X.styleRecalcRatio}`);
+    assert.equal(r.portalChurn.scans, BUDGETS_25X.portalScans, `${tag}: portal churn scheduled ${r.portalChurn.scans} scans`);
     assert.ok(r.streamBurst.counts.gcs <= BUDGETS_25X.streamGcs, `${tag}: stream gCS ${r.streamBurst.counts.gcs} > ${BUDGETS_25X.streamGcs}`);
   }
   if (!jsonOnly) console.log('\nPASS: all 25x v0.4.5 performance budgets satisfied.');

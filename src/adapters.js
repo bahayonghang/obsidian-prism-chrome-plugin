@@ -40,6 +40,13 @@
        * #thread-bottom column wrapper, and keeps direct-form fallback if #thread-bottom > form exists. */
       contentWidth: {
         native: 768,
+        // v0.4.8 #70: host selectors that styles/host-chatgpt.css must not test inside :has(). A class
+        // substring match inside :has() makes Chrome re-evaluate the :has() anchors (whole <body> subtree)
+        // on every class flip anywhere on the page. The runtime mirrors each host selector onto a
+        // reversible data-op-* marker, and the CSS uses that marker inside :has() instead.
+        hasMarkers: [
+          { attribute: 'data-op-transcript', scope: 'main', selector: '[class*="transcriptContent"]' }
+        ],
         targets: [
           'main',
           '[class*="transcriptContent"]',
@@ -50,7 +57,9 @@
           '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
           '[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])',
           '[data-user-message-bubble="true"]',
-          '[data-message-author-role="user"] :where(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"])',
+          '[data-message-author-role="user"] .bg-token-message-surface',
+          '[data-message-author-role="user"] .user-message-bubble-color',
+          '[data-message-author-role="user"] [data-testid="user-message-bubble"]',
           '[data-message-author-role="user"] > div:not(:has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"]))',
           '[data-testid="user-message"]',
           '[data-turn="user"] .user-message-bubble-color',
@@ -122,7 +131,8 @@
           'user-query :has(.user-query-bubble-with-background)',
           'user-query .user-query-bubble-with-background',
           'user-query-content.user-query-bubble-with-background',
-          'user-query .user-query-bubble-with-background :is(.query-text, .query-text-line)',
+          'user-query .user-query-bubble-with-background .query-text',
+          'user-query .user-query-bubble-with-background .query-text-line',
           'user-query .user-query-bubble-with-background > *'
         ],
         composerTargets: [
@@ -1375,15 +1385,82 @@
     return firstMatchingSelector(spec.addTriggers, scope, node => isCandidate(node) && textOf(node).trim().length <= 2) ||
       firstMatchingSelector(spec.addTriggers, scope, isCandidate);
   }
-  function findComposerChips(spec, composer, addTrigger, modelTrigger) {
-    if (!composer || !spec.composerChips) return [];
+  const BUTTON_ICON_SELECTOR = 'svg, mat-icon, .mat-icon, .material-icons, .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .google-symbols, [fonticon]';
+  const BUTTON_SR_ONLY_SELECTOR = '.sr-only, .cdk-visually-hidden, .visually-hidden';
+  function isVisuallyHiddenLabelNode(node, view) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.matches?.(BUTTON_SR_ONLY_SELECTOR)) return true;
+    const cs = view ? getStyle(node, view) : null;
+    if (!cs) return false;
+    if (cs.clip === 'rect(0px, 0px, 0px, 0px)' || cs.clipPath === 'inset(50%)') return true;
+    const w = parseFloat(cs.width);
+    const h = parseFloat(cs.height);
+    if ((cs.overflowX === 'hidden' || cs.overflow === 'hidden') && Number.isFinite(w) && w <= 1) return true;
+    if ((cs.overflowY === 'hidden' || cs.overflow === 'hidden') && Number.isFinite(h) && h <= 1) return true;
+    return false;
+  }
+  function visibleButtonLabelText(button) {
+    if (!button || isOwned(button) || !isVisible(button)) return '';
+    const view = button.ownerDocument?.defaultView || null;
+    const skipSelector = `[data-op-owned],script,style,template,[hidden],[aria-hidden="true"],${BUTTON_ICON_SELECTOR},${BUTTON_SR_ONLY_SELECTOR}`;
+    const parts = [];
+    const walk = node => {
+      if (!node) return;
+      if (node.nodeType === 3 || node.nodeType === 4) {
+        const value = node.nodeValue || '';
+        if (value.trim()) parts.push(value);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node !== button) {
+        if (node.matches?.(skipSelector) || !isVisible(node) || isVisuallyHiddenLabelNode(node, view)) return;
+      }
+      if (isLiveDomNode(node)) {
+        for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
+        return;
+      }
+      if (Array.isArray(node.children) && node.children.length) {
+        for (const child of node.children) walk(child);
+        return;
+      }
+      const text = node.textContent || '';
+      if (text.trim()) parts.push(text);
+    };
+    walk(button);
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  function hasVisibleButtonLabel(button) {
+    const label = visibleButtonLabelText(button);
+    if (!label) return false;
+    return /[\p{L}\p{N}]/u.test(label) || label.length >= 2;
+  }
+  function findComposerChips(spec, composer, addTrigger, modelTrigger, toolbar = null, primaryAction = null) {
+    if (!composer) return [];
     const drawer = findComposerDrawer(spec, composer);
     const chips = [];
-    const scopes = [composer, composer.parentElement].filter(Boolean);
-    for (const scope of scopes) {
-      for (const node of scope.querySelectorAll(spec.composerChips)) {
-        if (isOwned(node) || !isVisible(node) || isInsideDrawer(node, drawer) || node === addTrigger || node === modelTrigger) continue;
-        if (node.contains(addTrigger) || node.contains(modelTrigger) || node.classList?.contains('send-button')) continue;
+    const isExcluded = node =>
+      isOwned(node) || !isVisible(node) || isInsideDrawer(node, drawer) ||
+      node.closest?.('dialog,[role="dialog"],[aria-modal="true"],[popover],[role="menu"],[role="listbox"],[role="tooltip"]') ||
+      (spec.attachments && node.closest?.(spec.attachments)) ||
+      (addTrigger && (node === addTrigger || node.contains?.(addTrigger) || addTrigger.contains?.(node))) ||
+      (modelTrigger && (node === modelTrigger || node.contains?.(modelTrigger) || modelTrigger.contains?.(node))) ||
+      (primaryAction && (node === primaryAction || node.contains?.(primaryAction) || primaryAction.contains?.(node))) ||
+      node.classList?.contains('send-button');
+    if (spec.composerChips) {
+      const scopes = [composer, composer.parentElement].filter(Boolean);
+      for (const scope of scopes) {
+        for (const node of scope.querySelectorAll(spec.composerChips)) {
+          if (isExcluded(node)) continue;
+          if (!chips.includes(node)) chips.push(node);
+        }
+      }
+    }
+    const resolvedToolbar = toolbar && composer.contains?.(toolbar)
+      ? toolbar
+      : findComposerGrid(spec, composer)?.trailing || null;
+    if (resolvedToolbar && composer.contains?.(resolvedToolbar) && typeof resolvedToolbar.querySelectorAll === 'function') {
+      for (const node of resolvedToolbar.querySelectorAll('button, [role="button"]')) {
+        if (isExcluded(node) || !hasVisibleButtonLabel(node)) continue;
         if (!chips.includes(node)) chips.push(node);
       }
     }
@@ -1609,9 +1686,14 @@
     if (modelTrigger && (composer === modelTrigger || composer.contains?.(modelTrigger))) return false;
     if (findModelTrigger(spec, composer)) return false;
     const addTrigger = findComposerAddTrigger(spec, composer);
-    if (findComposerChips(spec, composer, addTrigger, modelTrigger).length) return false;
     const trailing = grid.trailing || grid.slots?.trailing || null;
-    return Boolean(addTrigger && trailing && hasOtherVisibleControl(trailing, null));
+    if (!addTrigger || !trailing || !hasOtherVisibleControl(trailing, null)) return false;
+    const primaryAction = findComposerPrimaryAction(spec, composer, addTrigger, modelTrigger, trailing);
+    const toolbar = findComposerToolbar(trailing, modelTrigger) || trailing;
+    const chips = findComposerChips(spec, composer, addTrigger, modelTrigger, toolbar, primaryAction);
+    if (chips.some(chip => !trailing.contains?.(chip))) return false;
+    if (chips.length > 1) return false;
+    return true;
   }
   function findCanvasShells(spec, primary, scroller, composer) {
     if (!spec?.canvasShellWalk || !primary || isOwned(primary)) return [];
@@ -2490,8 +2572,21 @@
         native: spec.contentWidth.native,
         targets: Object.freeze([...spec.contentWidth.targets]),
         userTurnTargets: Object.freeze([...(spec.contentWidth.userTurnTargets || [])]),
-        composerTargets: Object.freeze([...spec.contentWidth.composerTargets])
+        composerTargets: Object.freeze([...spec.contentWidth.composerTargets]),
+        hasMarkers: Object.freeze((spec.contentWidth.hasMarkers || []).map(marker => Object.freeze({ ...marker })))
       }),
+      // v0.4.8 #70: elements to mark so width CSS can test a data-op-* marker inside :has().
+      contentWidthMarkers: () => {
+        const out = [];
+        for (const marker of spec.contentWidth.hasMarkers || []) {
+          const scope = marker.scope ? root.querySelector(marker.scope) : root;
+          if (!scope || typeof scope.querySelectorAll !== 'function') continue;
+          for (const element of scope.querySelectorAll(marker.selector)) {
+            if (!isOwned(element)) out.push({ element, attribute: marker.attribute });
+          }
+        }
+        return out;
+      },
       withScanCache,
       userTurns,
       assistantTurns,
@@ -2552,9 +2647,18 @@
       },
       composerAttachments: (composer) => findComposerAttachments(spec, composer === undefined ? composerSurface() : composer),
       activeModelLabel: () => cached('activeModelLabel', () => findActiveModelLabel(spec, root, composerSurface())),
-      composerChips: (composer) => {
+      composerChips: (composer, toolbar, primaryAction) => {
         const comp = composer === undefined ? composerSurface() : composer;
-        return findComposerChips(spec, comp, composerAddTrigger(comp), modelSelectorTrigger());
+        const resolvedModel = modelSelectorTrigger();
+        const resolvedAdd = composerAddTrigger(comp);
+        const resolvedGrid = composerGrid(comp);
+        const resolvedToolbar = toolbar === undefined
+          ? (findComposerToolbar(resolvedGrid?.trailing, resolvedModel) || resolvedGrid?.trailing || null)
+          : toolbar;
+        const resolvedPrimary = primaryAction === undefined
+          ? findComposerPrimaryAction(spec, comp, resolvedAdd, resolvedModel, resolvedGrid?.trailing || null)
+          : primaryAction;
+        return findComposerChips(spec, comp, resolvedAdd, resolvedModel, resolvedToolbar, resolvedPrimary);
       },
       visibleAttachments: (composer) => findVisibleAttachments(spec, messages(), composer === undefined ? composerSurface() : composer, root),
       codeSurfaces,

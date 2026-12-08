@@ -234,3 +234,33 @@ Ego Browser 的深色首页中，外层 `[data-op-composer-surface="true"]` 绘�
   - 将 `bard-mode-switcher` 的 `inline-flex` 规则扩展为 `:is(bard-mode-switcher[data-op-model-capsule-item="true"], [data-op-model-capsule-item="true"] bard-mode-switcher)`，新增 `[data-op-model-capsule-item="true"] .pill-ui-logo-container { inset-inline-start: 0 !important; }` 与 `[data-op-model-capsule="true"] { margin-inline: 0 !important; }`；
   - 在 `[data-op-composer-grid="true"]` 下的首列容器（`:is([data-op-composer-leading="true"], .leading-actions-wrapper, :has([data-op-composer-add="true"]))`）施加 `container-type: normal !important; min-width: 30px !important; align-items: center !important; margin-inline-start: 0 !important;` 并归零 `:is(simplified-input-menu, .simplified-input-menu-container)` 的 `margin-inline-start`，在单行态与展开态下均保持 `+` 贴齐卡片内左缘且与 `Model Capsule` 严格相距 `8px`。
 - **离线回归夹具与验证**：`tests/live-fixtures.mjs` 新增 `applyGeminiExpandedComposer`，`tests/composer-two-row.mjs` 新增 `checkGeminiExpandedComposer`，在 Chromium 与 Firefox 双引擎离线夹具上覆盖四配色、点击命中（含原 `18px` 重叠区）、`toolbox-drawer` 芯片共存、`360px` 窄宽与 `wide` 预设、单行/展开切换横向稳定及全开关/`stop()` 零残留还原；线上实机已通过同帧 CSS A/B 验证（重新加载重建后的 `dist/chrome` 扩展包仍需所有者在浏览器扩展页手动确认）。
+
+## 2026-12-07 ChatGPT 免费版输入框右侧 `Think` 与麦克风重叠修复
+
+来源：用户提供的 ChatGPT Free 首页深色实机截图结合源码静态分析（本地 Ego Lite 登录账号为付费 Work 账号，未在真实 Free 账号中实机重载复核，标注 `NOT_PROVEN`）。
+
+### 根因分析
+
+- ChatGPT Free 单行首页输入框不含 `Model Capsule`（`findModelTrigger()` 返回 `null`，`Context Vial` 显示 `0 / 128.0K?`），因此进入紧凑单行模式（`data-op-composer-compact="true"` / `data-op-composer-compact-grid="true"`）；其右侧工具栏（`[data-op-composer-toolbar="true"]`）在听写麦克风（`Dictate`）与语音按钮（`Start Voice`）左侧渲染了带图标和文字标签的 `Think` 按钮（不带旧版 `data-testid="composer-mode-pill" | "composer-chip" | "composer-tool-chip"`，也不命中 `modelTriggers`）。
+- `styles/common.css` 对 `[data-op-composer-toolbar="true"]` 下所有未归类按钮无差别强制施加 `width: 30px !important; min-width: 30px !important; padding: 0 !important; justify-content: center !important;`。文字加图标按钮固有宽度约 `65–75px`，在 `30px` 居中布局盒中向左右溢出并跨过 `6px` 间距，右端文字直接叠在相邻 `30×30px` 麦克风图标上。
+
+### 已实现
+
+- **双层防御修复**：
+  - **`styles/common.css`**：将通用工具栏次级按钮的基础宽度改为 `width: auto !important; min-width: 30px !important; flex: 0 0 auto !important; white-space: nowrap !important;`（第 0 帧即防挤压重叠），仅对显式无文字的听写/麦克风（`30×30px`）与语音启动图标（`32×32px`）保留固定圆形宽度；同时升级 `[data-op-composer-chip="true"]`（`width: auto`、三层前景色/SVG 穿透、`nowrap` 与溢出省略、悬停/展开及 `[aria-pressed="true"]` 等激活态强调色配色），并为 `[data-op-composer-compact-grid="true"]` 的空头行补充无 `display: none` 的零高折叠规则。
+  - **`src/adapters.js` & `src/content.js`**：新增 `hasVisibleButtonLabel()` / `visibleButtonLabelText()` / `isVisuallyHiddenLabelNode()`，使 `findComposerChips()` 在原有显式选择器之外一并识别工具栏内带可见文字标签的按钮（兼容中英文、`1–2` 字 CJK 与直属文本节点，排除 `svg`/`<title>`、`mat-icon` 连字、`.sr-only` 与 `<= 1px` 裁剪隐藏节点、单字符符号、模型胶囊与主发送/停止按钮）；`isCompactSingleLineComposer()` 对“无模型胶囊且仅右侧含单个文字芯片（如 Free `Think`）”保持单行紧凑布局，遇多枚芯片或左侧芯片时平滑切回两行；`collectSurfaceState()` 同步在紧凑网格下标记空头行并将 `toolbar`/`primaryAction` 传入 `composerChips()`。
+- **验证**：`npm run check`、`npm test`（186/186）、`python scripts/build.py`、Chromium（`PRISM_SKIP_EXTENSION=1`）与 Firefox 全量浏览器套件（含新增 `applyChatGPTFreeComposer` / `checkChatGPTFreeComposer` 覆盖四配色、点击命中、激活态、中文直属文本、帧 0 CSS 兜底、360px 窄宽/wide、双芯片切两行与零残留还原）全部通过，并完成 `test-artifacts/chromium-chatgpt-free-composer.png` 视觉截图核验；真实 ChatGPT Free 登录会话需用户重载 `dist/chrome` 或 `dist/firefox` 后确认（`NOT_PROVEN`）。
+
+## 2026-12-07 Gemini 模型胶囊点击卡顿取证（spec [#66](https://github.com/bahayonghang/obsidian-prism-chrome-plugin/issues/66)，tickets #67–#70）
+
+- **实测事实（Ego Lite，已登录 Gemini，LoAF + CDP Tracing）**：
+  - 长帧主要由 Gemini 自身同步触发的强制样式重算造成（`focus()`、`showPopover()`）；Prism 选择器约占选择器匹配耗时一半。
+  - 模型菜单渲染在 composer 内的 `[popover]` / CDK overlay 里；开关时按钮 class 会翻转 `cdk-focused`、`cdk-mouse-focused`、ripple 等交互态 token，胶囊上的 `aria-expanded` 也会变。旧的 observer 把这些都当成结构变化，每轮开关多跑 2 次全量 `scan()`。
+  - 首次（冷）展开包含宿主懒加载帧，这部分不归 Prism。
+- **Chrome 样式引擎结论（经实测验证）**：
+  - 多参数 `:is()`/`:where()` 不分桶。单参数 `:is(X)`/`:where(X)` 按 X 的最右复合选择器分桶。
+  - `:where(complex)` 内部的祖先对 bloom filter 不可见。
+  - `:has()` 参数中出现 `[class*=…]` 时，任意 class 变化都会让整个子树失效。
+- **方案与实现状态**：已在工作区实现，尚未提交；度量见 `docs/PERFORMANCE_PLAN.md` §4。
+- **线上复测补充**：用户在 Ego 中重载扩展后，复测时 Gemini 胶囊下拉箭头 `gem-icon.dropdown-icon` 的 `open` class 切换，以及收起后 Gemini 在已脱离文档的菜单子树上继续改 class、删子节点，都会触发扫描。已修复：在可展开的 composer 控件内把展开态 token 视为纯外观变化；目标已脱离文档的记录直接忽略。
+- **线上复看**：样式重算改善已在 Ego 中实测确认（见 PERFORMANCE_PLAN §4.2）；箭头 class 修复后的扫描次数尚未复测。

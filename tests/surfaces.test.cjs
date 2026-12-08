@@ -2507,6 +2507,112 @@ test('v0.4.5 #52: MutationObserver gates characterDataOldValue on streamChoreogr
   ctx.runtime.stop();
 });
 
+test('v0.4.8 #69: stream ink gate toggles html[data-op-stream-ink] only while fades exist and leaves zero residue', async () => {
+  const highlightsMap = new Map();
+  let aTurnRef = null;
+  const ctx = createRuntimeDom({ streamChoreography: true }, {
+    host: 'gemini',
+    captureRaf: true,
+    isAssistantNode: node => Boolean(aTurnRef && (node === aTurnRef || aTurnRef.contains?.(node) || (node?.parentElement && aTurnRef.contains?.(node.parentElement)))),
+    documentExtra: { createRange() { return { setStart() {}, setEnd() {} }; } },
+    contextExtra: {
+      Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
+      CSS: { highlights: highlightsMap },
+      Highlight: class { constructor(...ranges) { this.ranges = ranges; } }
+    }
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const e = Object.fromEntries(ctx.elements);
+  aTurnRef = e.assistantTurn;
+  assert.equal(e.docEl.getAttribute('data-op-stream-ink'), null, 'idle page must not carry the stream ink gate');
+  const p = ctx.makeEl('p');
+  const textNode = { nodeType: 3, nodeValue: 'hello world', isConnected: true, parentElement: p };
+  p.append(textNode);
+  e.assistantTurn.append(p);
+  ctx.observers[0].cb([{ type: 'characterData', target: textNode, oldValue: 'hello ', addedNodes: [], removedNodes: [] }]);
+  assert.equal(e.docEl.getAttribute('data-op-stream-ink'), 'true', 'first fade must open the stream ink gate');
+  // Turning stream choreography off clears highlights and closes the gate.
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', {
+    [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, streamChoreography: false }
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(e.docEl.getAttribute('data-op-stream-ink'), null, 'disabling stream choreography must close the gate');
+  await ctx.h.schema.callApi(ctx.h.api.storage.local, 'set', {
+    [ctx.h.schema.STORAGE_KEY]: { ...ctx.h.schema.DEFAULT_CONFIG, enabled: true, streamChoreography: true }
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  ctx.observers[0].cb([{ type: 'characterData', target: textNode, oldValue: 'hello', addedNodes: [], removedNodes: [] }]);
+  assert.equal(e.docEl.getAttribute('data-op-stream-ink'), 'true');
+  ctx.runtime.stop();
+  assert.equal(e.docEl.getAttribute('data-op-stream-ink'), null, 'stop must leave zero stream ink residue');
+});
+
+test('v0.4.8 #67: portal overlays, cosmetic class flips and capsule aria-expanded never schedule a full scan', async () => {
+  const ctx = createRuntimeDom({}, { host: 'gemini' });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const e = Object.fromEntries(ctx.elements);
+  const observer = ctx.observers[0];
+  const latest = observer.calls[observer.calls.length - 1];
+  assert.equal(latest.opts.attributeOldValue, true, 'class token triage needs attributeOldValue');
+  const passes = () => ctx.runtime.diagnostics().passes;
+  const settle = () => new Promise(resolve => setTimeout(resolve, 210));
+  const deliver = async records => { const before = passes(); observer.cb(records); await settle(); return passes() - before; };
+
+  // A portal (Gemini model popover) that holds only menu items.
+  const popover = ctx.makeEl('div', { popover: 'manual', class: 'cdk-overlay-popover' });
+  const item = ctx.makeEl('gem-menu-item', { role: 'menuitemradio' });
+  popover.append(item);
+  e.body.append(popover);
+  popover.matches = sel => /\[popover\]/.test(sel);
+  popover.closest = sel => (/\[popover\]/.test(sel) ? popover : null);
+  popover.querySelector = () => null;
+  item.closest = sel => (/\[popover\]/.test(sel) ? popover : null);
+  const capsule = ctx.makeEl('button', { 'data-op-model-capsule': 'true', class: 'mdc-button' });
+  e.body.append(capsule);
+  capsule.closest = sel => (sel.includes('[data-op-model-capsule]') ? capsule : null);
+
+  assert.equal(await deliver([{ type: 'childList', target: e.body, addedNodes: [popover], removedNodes: [] }]), 0, 'inserting a portal must not scan');
+  assert.equal(await deliver([{ type: 'attributes', attributeName: 'class', target: item, oldValue: '' }]), 0, 'class churn inside a portal must not scan');
+  assert.equal(await deliver([{ type: 'attributes', attributeName: 'data-active', target: item, oldValue: null }]), 0, 'menu item state inside a portal must not scan');
+  assert.equal(await deliver([{ type: 'childList', target: popover, addedNodes: [], removedNodes: [item] }]), 0, 'portal content swaps must not scan');
+  capsule.setAttribute('class', 'mdc-button cdk-focused cdk-mouse-focused pressed');
+  assert.equal(await deliver([{ type: 'attributes', attributeName: 'class', target: capsule, oldValue: 'mdc-button' }]), 0, 'focus/pressed class flips must not scan');
+  assert.equal(await deliver([{ type: 'attributes', attributeName: 'class', target: capsule, oldValue: 'mdc-button cdk-focused cdk-mouse-focused pressed' }]), 0, 'same-value class writes must not scan');
+  assert.equal(await deliver([{ type: 'attributes', attributeName: 'aria-expanded', target: capsule, oldValue: 'false' }]), 0, 'Model Capsule aria-expanded must not scan');
+  // Live Gemini (2026-12-07): the capsule's dropdown chevron toggles `open` on every open/close.
+  const chevron = ctx.makeEl('gem-icon', { class: 'dropdown-icon ng-star-inserted open' });
+  capsule.append(chevron);
+  chevron.closest = sel => (sel.includes('[data-op-model-capsule]') ? capsule : null);
+  assert.equal(await deliver([{ type: 'attributes', attributeName: 'class', target: chevron, oldValue: 'dropdown-icon ng-star-inserted' }]), 0, 'disclosure open-class flips inside the Model Capsule must not scan');
+  chevron.setAttribute('class', 'dropdown-icon ng-star-inserted');
+  assert.equal(await deliver([{ type: 'attributes', attributeName: 'class', target: chevron, oldValue: 'dropdown-icon ng-star-inserted open' }]), 0, 'disclosure close-class flips inside the Model Capsule must not scan');
+
+  // Live Gemini (2026-12-07): late records land on a menu subtree that was already detached.
+  const detachedMenu = ctx.makeEl('div', { class: 'popover-menu' });
+  detachedMenu.isConnected = false;
+  detachedMenu.closest = () => null;
+  const detachedChild = ctx.makeEl('div', { class: 'periodic-compact-container' });
+  assert.equal(await deliver([
+    { type: 'attributes', attributeName: 'class', target: detachedMenu, oldValue: 'popover-menu periodic-compact' },
+    { type: 'childList', target: detachedMenu, addedNodes: [], removedNodes: [detachedChild] }
+  ]), 0, 'records on an already-detached subtree must not scan');
+
+  // Controls: real structural changes still scan.
+  const looseIcon = ctx.makeEl('gem-icon', { class: 'dropdown-icon open' });
+  e.body.append(looseIcon);
+  looseIcon.closest = () => null;
+  assert.ok(await deliver([{ type: 'attributes', attributeName: 'class', target: looseIcon, oldValue: 'dropdown-icon' }]) >= 1, 'an open-class flip outside composer controls must still scan');
+  capsule.setAttribute('class', 'mdc-button composer-expanded');
+  assert.ok(await deliver([{ type: 'attributes', attributeName: 'class', target: capsule, oldValue: 'mdc-button' }]) >= 1, 'a non-interaction class token must still scan');
+  assert.ok(await deliver([{ type: 'attributes', attributeName: 'aria-current', target: e.sidebar, oldValue: null }]) >= 1, 'sidebar aria-current must still scan');
+  const guarded = ctx.makeEl('div', { role: 'dialog', popover: 'auto' });
+  guarded.closest = sel => (/\[popover\]/.test(sel) ? guarded : null);
+  guarded.matches = sel => /\[popover\]/.test(sel);
+  guarded.querySelector = sel => (sel.includes('data-op-composer-surface') ? e.composer || {} : null);
+  assert.ok(await deliver([{ type: 'childList', target: e.body, addedNodes: [guarded], removedNodes: [] }]) >= 1, 'a portal that hosts the composer must still scan');
+  ctx.runtime.stop();
+});
+
 test('v0.4.5 #53: Ambient Stage lazily mounts zero-text glyph layer and scopes data-op-aura to #op-ambient-stage; overlaid dock marks data-op-thread-overlaid reversibly', async () => {
   let aTurnRef = null;
   const ctx = createRuntimeDom({ ambientTexture: 'glyphs', ambientStyle: 'aurora', ambientIntensity: 65, semanticAura: true }, {

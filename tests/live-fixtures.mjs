@@ -997,6 +997,152 @@ export async function applyGeminiExpandedComposer(page, { enabled = true, withTo
   await settle(page);
 }
 
+/**
+ * Rebuilds the ChatGPT Free Home single-line composer on chatgpt-live.html (`enabled: false` restores the default
+ * conversation fixture): Home State (zero turns), no Model Capsule, optional empty attachment header, `+` leading,
+ * `Ask ChatGPT` editor, and trailing `[Think (icon + visible label, no legacy composer-chip testid)]` + `Dictate`
+ * (with `.sr-only` text) + `Start Voice` (or `Send`), plus optional second trailing chip.
+ */
+export async function applyChatGPTFreeComposer(page, {
+  enabled = true,
+  thinkLabel = 'Think',
+  thinkPressed = false,
+  directTextNode = false,
+  extraTrailingChip = null,
+  withEmptyHeader = true,
+  withSendButton = false
+} = {}) {
+  await page.evaluate(({ enabled, thinkLabel, thinkPressed, directTextNode, extraTrailingChip, withEmptyHeader, withSendButton }) => {
+    const transcript = document.querySelector('[class*="transcriptContent"]');
+    const grid = document.querySelector('[class*="composerGrid"]');
+    const header = grid?.querySelector('.composer-header');
+    const editor = document.querySelector('#prompt-textarea');
+    const trailing = grid?.querySelector('.composer-trailing');
+    const store = window.__prismChatGPTFreeFixture || (window.__prismChatGPTFreeFixture = {});
+
+    const restore = () => {
+      if (store.styleEl?.isConnected) store.styleEl.remove();
+      store.styleEl = null;
+      if (!store.active) return;
+      if (transcript && store.transcriptChildren) transcript.replaceChildren(...store.transcriptChildren);
+      if (header && store.headerChildren) header.replaceChildren(...store.headerChildren);
+      if (editor && store.editorPlaceholder != null) {
+        editor.setAttribute('data-placeholder', store.editorPlaceholder);
+        const p = editor.querySelector('p');
+        if (p) p.setAttribute('data-placeholder', store.editorPlaceholder);
+      }
+      if (trailing && store.trailingChildren) trailing.replaceChildren(...store.trailingChildren);
+      store.active = false;
+    };
+
+    restore();
+    if (!enabled || !transcript || !grid || !editor || !trailing) return;
+
+    store.transcriptChildren = [...transcript.childNodes];
+    store.headerChildren = header ? [...header.childNodes] : null;
+    store.editorPlaceholder = editor.getAttribute('data-placeholder');
+    store.trailingChildren = [...trailing.childNodes];
+
+    const svgEl = (paths, viewBox = '0 0 24 24') => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', viewBox);
+      svg.setAttribute('aria-hidden', 'true');
+      for (const spec of paths) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', spec.tag);
+        for (const [k, v] of Object.entries(spec.attrs)) node.setAttribute(k, v);
+        svg.append(node);
+      }
+      return svg;
+    };
+
+    // Home State: zero conversation turns
+    transcript.replaceChildren();
+    if (header && withEmptyHeader) header.replaceChildren();
+
+    editor.setAttribute('data-placeholder', 'Ask ChatGPT');
+    const placeholderP = editor.querySelector('p');
+    if (placeholderP) placeholderP.setAttribute('data-placeholder', 'Ask ChatGPT');
+
+    const makeTextBtn = (label, { pressed = null, direct = false } = {}) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'free-composer-pill';
+      if (pressed !== null) btn.setAttribute('aria-pressed', String(Boolean(pressed)));
+      btn.append(svgEl([
+        { tag: 'circle', attrs: { cx: '12', cy: '12', r: '8' } },
+        { tag: 'path', attrs: { d: 'M12 4v16' } }
+      ]));
+      if (direct) {
+        btn.append(document.createTextNode(label));
+      } else {
+        const span = document.createElement('span');
+        span.textContent = label;
+        btn.append(span);
+      }
+      return btn;
+    };
+
+    const thinkBtn = makeTextBtn(thinkLabel, { pressed: thinkPressed, direct: directTextNode });
+    const dictateBtn = document.createElement('button');
+    dictateBtn.type = 'button';
+    dictateBtn.setAttribute('aria-label', 'Dictate');
+    dictateBtn.append(
+      svgEl([
+        { tag: 'rect', attrs: { x: '9', y: '3', width: '6', height: '11', rx: '3' } },
+        { tag: 'path', attrs: { d: 'M5 11a7 7 0 0 0 14 0M12 18v3' } }
+      ]),
+      (() => {
+        const sr = document.createElement('span');
+        sr.className = 'sr-only';
+        sr.textContent = 'Dictate';
+        return sr;
+      })()
+    );
+
+    const rightBtn = document.createElement('button');
+    rightBtn.type = 'button';
+    if (withSendButton) {
+      rightBtn.setAttribute('data-testid', 'send-button');
+      rightBtn.setAttribute('aria-label', 'Send prompt');
+      rightBtn.append(svgEl([{ tag: 'path', attrs: { d: 'M12 19V5m0 0-6 6m6-6 6 6' } }]));
+    } else {
+      rightBtn.setAttribute('aria-label', 'Start Voice');
+      rightBtn.setAttribute('data-composer-voice-start', 'true');
+      rightBtn.append(svgEl([{ tag: 'path', attrs: { d: 'M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4' } }]));
+    }
+
+    const trailingItems = [thinkBtn];
+    if (extraTrailingChip) trailingItems.push(makeTextBtn(extraTrailingChip));
+    trailingItems.push(dictateBtn, rightBtn);
+    trailing.replaceChildren(...trailingItems);
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = `
+      .composer-trailing .free-composer-pill {
+        width: auto;
+        min-width: 0;
+        height: 36px;
+        padding: 0 10px;
+        gap: 6px;
+        white-space: nowrap;
+        border-radius: 9999px;
+        color: var(--text-secondary);
+        font-size: 14px;
+        line-height: 20px;
+      }
+      .composer-trailing .free-composer-pill[aria-pressed="true"] {
+        background: rgba(59, 130, 246, 0.18);
+        color: #60a5fa;
+      }
+    `;
+    document.head.append(styleEl);
+
+    store.styleEl = styleEl;
+    store.active = true;
+  }, { enabled, thinkLabel, thinkPressed, directTextNode, extraTrailingChip, withEmptyHeader, withSendButton });
+  await settle(page);
+}
+
 /** Sample regions around the Dots Composer Surface for pixel verification of the 78px opaque sibling band & canvas shells. */
 export async function dotsRegions(page) {
   return page.evaluate(({ composerSel, backdropSel, mainSel }) => {

@@ -30,7 +30,13 @@ html[data-op-enabled="true"] [data-op-main-surface="true"] {
 
 /* Both the narrow app rail and the conversation history are real surfaces.
  * Glass is a painted sheen, not a permanent full-height backdrop blur. */
-html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where([data-op-sidebar-surface="true"],#stage-slideover-sidebar,#app-rail,[data-testid="app-rail"],[data-testid="sidebar"],bard-sidenav,mat-sidenav) {
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where([data-op-sidebar-surface="true"]),
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where(#stage-slideover-sidebar),
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where(#app-rail),
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where([data-testid="app-rail"]),
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where([data-testid="sidebar"]),
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where(bard-sidenav),
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where(mat-sidenav) {
   --sidebar-surface-primary: var(--op-sidebar) !important;
   --sidebar-surface-secondary: var(--op-secondary) !important;
   --sidebar-surface-tertiary: var(--op-tonal-3) !important;
@@ -191,7 +197,9 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
 }
 
 /* Portal menus share the palette without changing their positioning or behavior. */
-html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) :is([role="menu"],[data-radix-popper-content-wrapper]>[role="dialog"],.mat-mdc-menu-panel) {
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) :where([role="menu"]):not(.op-spec-pad.op-spec-pad),
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) [data-radix-popper-content-wrapper]>[role="dialog"],
+html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) :where(.mat-mdc-menu-panel):not(.op-spec-pad.op-spec-pad) {
   background-color: var(--op-card) !important;
   color: var(--op-fg) !important;
   border-color: var(--op-border-strong) !important;
@@ -326,7 +334,8 @@ html[data-op-ambient-style="spotlight"] .op-aurora-one {
   left: -8%;bottom: -49%;width: 116%;height: 124%;
   background: radial-gradient(ellipse at 50% 48%,color-mix(in srgb,var(--op-accent) 70%,var(--op-horizon-blue)) 0%,color-mix(in srgb,var(--op-horizon-violet) 36%,transparent) 30%,transparent 63%);
 }
-html[data-op-ambient-style="spotlight"] :is(.op-aurora-two,.op-aurora-three) {
+html[data-op-ambient-style="spotlight"] .op-aurora-two,
+html[data-op-ambient-style="spotlight"] .op-aurora-three {
   display: none;
   animation: none;
   will-change: auto;
@@ -521,7 +530,13 @@ html[data-op-texture="glyphs"] .op-ambient-glyphs { display: block; }
 .op-thought-result:not(:empty) { padding-top: 12px;margin-top: 10px;border-top: 1px solid var(--op-border); }
 
 /* CSS and JavaScript share the same effective motion policy. */
-html[data-op-motion="off"] :is([data-op-owned], .op-aurora, .op-ambient-rim, [data-op-composer-surface="true"], [data-op-sidebar-surface="true"] :is(a, button, [role="button"])) { animation: none !important;transition: none !important;scroll-behavior: auto !important; }
+html[data-op-motion="off"] :where([data-op-owned]):not(.op-spec-pad.op-spec-pad),
+html[data-op-motion="off"] :where(.op-aurora):not(.op-spec-pad.op-spec-pad),
+html[data-op-motion="off"] :where(.op-ambient-rim):not(.op-spec-pad.op-spec-pad),
+html[data-op-motion="off"] :where([data-op-composer-surface="true"]):not(.op-spec-pad.op-spec-pad),
+html[data-op-motion="off"] [data-op-sidebar-surface="true"] :where(a):not(.op-spec-pad),
+html[data-op-motion="off"] [data-op-sidebar-surface="true"] :where(button):not(.op-spec-pad),
+html[data-op-motion="off"] [data-op-sidebar-surface="true"] [role="button"] { animation: none !important;transition: none !important;scroll-behavior: auto !important; }
 html[data-op-motion="off"] .op-aurora { transform: none;will-change: auto; }
 html[data-op-visibility="hidden"] #op-ambient-stage,
 html[data-op-visibility="hidden"] #op-ambient-stage :is(.op-aurora, .op-ambient-rim) { animation-play-state: paused !important;transition: none !important;will-change: auto; }
@@ -945,7 +960,7 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   --interactive-label-primary-default: currentColor !important;
   --mat-icon-color: currentColor !important;
   --mdc-icon-button-icon-color: currentColor !important;
-  width: 30px !important;
+  width: auto !important;
   min-width: 30px !important;
   height: 30px !important;
   min-height: 30px !important;
@@ -959,7 +974,13 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
+  flex: 0 0 auto !important;
+  white-space: nowrap !important;
   transition: background-color .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"] :is(button[aria-label*="Microphone" i], button[aria-label*="Mic" i], button[aria-label*="麦克风"], button[aria-label*="Dictate" i], button[aria-label*="Dictation" i], button[aria-label*="听写"]):not([data-op-model-capsule="true"], [data-op-composer-chip="true"], [data-op-composer-primary-action="true"], [data-op-composer-add="true"], [data-op-owned]) {
+  width: 30px !important;
+  min-width: 30px !important;
 }
 html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-toolbar="true"] :is(button, [role="button"]):not([data-op-model-capsule="true"], [data-op-composer-chip="true"], [data-op-composer-primary-action="true"], [data-op-composer-add="true"], [data-op-owned]):hover,
 html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-surface="true"] :is(button[aria-label*="Microphone" i], button[aria-label*="Mic" i], button[aria-label*="麦克风"], button[aria-label*="Dictate" i], button[aria-label*="Dictation" i], button[aria-label*="听写"]):not([data-op-model-capsule="true"], [data-op-composer-chip="true"], [data-op-composer-primary-action="true"], [data-op-composer-add="true"], [data-op-owned]):hover {
@@ -1002,6 +1023,16 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
 }
 
 html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"] {
+  --text-primary: currentColor !important;
+  --text-secondary: currentColor !important;
+  --text-inverted: currentColor !important;
+  --icon-primary: currentColor !important;
+  --icon-secondary: currentColor !important;
+  --icon-inverted: currentColor !important;
+  --interactive-label-primary-default: currentColor !important;
+  --mat-icon-color: currentColor !important;
+  --mdc-icon-button-icon-color: currentColor !important;
+  box-sizing: border-box !important;
   border-radius: 999px !important;
   border: 1px solid var(--op-capsule-border) !important;
   background-color: var(--op-capsule-bg) !important;
@@ -1009,26 +1040,77 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   box-shadow: inset 0 1px 0 var(--op-composer-specular) !important;
   color: var(--op-capsule-fg) !important;
   padding: 0 11px !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: min(220px, 100%) !important;
   min-height: 30px !important;
   height: 30px !important;
   font-family: var(--op-font-ui) !important;
   font-size: 12.5px !important;
   font-weight: 500 !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
   display: inline-flex !important;
   align-items: center !important;
+  justify-content: center !important;
   gap: 6px !important;
+  flex: 0 0 auto !important;
   transition: border-color .14s ease, background-color .14s ease, color .14s ease;
 }
-html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"]:hover {
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"] :where(span, div, p, strong, em):not(.mat-icon, .material-icons, .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .google-symbols, [fonticon]) {
+  font-family: var(--op-font-ui) !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  white-space: nowrap !important;
+  color: inherit !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"] :is(svg, mat-icon, .mat-icon) {
+  color: inherit !important;
+  --mat-icon-color: currentColor !important;
+  flex: none !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"] :is(svg, path, rect, circle, ellipse, polygon, polyline, line):is([fill]:not([fill="none"]):not([fill="transparent"]), [class*="fill-"]:not([class*="fill-none"])) {
+  fill: currentColor !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"] :is(svg, path, rect, circle, ellipse, polygon, polyline, line):is([stroke]:not([stroke="none"]):not([stroke="transparent"]), [class*="stroke-"]:not([class*="stroke-none"])) {
+  stroke: currentColor !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"]:is(:hover, [aria-expanded="true"]) {
   border-color: var(--op-capsule-hover-border) !important;
   background-color: var(--op-capsule-hover-bg) !important;
   color: var(--op-fg) !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"]:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [data-state="on"], [data-active="true"], [data-selected="true"], [data-selected=""]) {
+  border-color: color-mix(in srgb, var(--op-accent) 42%, var(--op-capsule-border)) !important;
+  background-color: color-mix(in srgb, var(--op-accent) 16%, var(--op-capsule-bg)) !important;
+  color: var(--op-fg) !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"]:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [data-state="on"], [data-active="true"], [data-selected="true"], [data-selected=""]):hover {
+  border-color: color-mix(in srgb, var(--op-accent) 54%, var(--op-capsule-hover-border)) !important;
+  background-color: color-mix(in srgb, var(--op-accent) 22%, var(--op-capsule-hover-bg)) !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"]:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [data-state="on"], [data-active="true"], [data-selected="true"], [data-selected=""]) :is(svg, mat-icon, .mat-icon) {
+  color: var(--op-accent) !important;
+}
+html[data-op-enabled="true"][data-op-composer="true"][data-op-scheme="light"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"]:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [data-state="on"], [data-active="true"], [data-selected="true"], [data-selected=""]) :is(svg, mat-icon, .mat-icon) {
+  color: color-mix(in srgb, var(--op-accent) 75%, var(--op-fg)) !important;
 }
 html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-chip="true"]:focus-visible {
   outline: 2px solid var(--op-accent);
   outline-offset: 2px;
 }
-html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :is([data-op-composer-add="true"], [data-op-model-capsule="true"], [data-op-model-capsule="true"] :is(svg, mat-icon, .mat-icon, span), [data-op-composer-primary-action="true"], [data-op-composer-chip="true"], [data-op-composer-toolbar="true"] :is(button, [role="button"])) {
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :where([data-op-composer-add="true"]):not(.op-spec-pad.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :where([data-op-model-capsule="true"]):not(.op-spec-pad.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :where(svg):not(.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :where(mat-icon):not(.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] .mat-icon,
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :where(span):not(.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :where([data-op-composer-primary-action="true"]):not(.op-spec-pad.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :where([data-op-composer-chip="true"]):not(.op-spec-pad.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) [data-op-composer-toolbar="true"] :where(button):not(.op-spec-pad),
+html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) [data-op-composer-toolbar="true"] [role="button"] {
   transition: none !important;
 }
 
@@ -1139,6 +1221,13 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   grid-column: 1 / -1 !important;
   min-width: 0 !important;
 }
+html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-header-empty="true"]:not(:has([data-op-composer-attachment="true"], [data-host-upload], button, [role="button"], img, svg, video, canvas, a[href])) {
+  padding: 0 !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+  height: 0 !important;
+  overflow: hidden !important;
+}
 html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-palette="host"]) [data-op-composer-compact-grid="true"] > [data-op-composer-leading="true"] {
   grid-area: leading !important;
 }
@@ -1177,7 +1266,8 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
 /* Per-level weights for the scoped message headings in host-chatgpt.css and host-gemini.css. */
 html[data-op-enabled="true"] h1 { --op-heading-weight: 700; }
 html[data-op-enabled="true"] h2 { --op-heading-weight: 650; }
-html[data-op-enabled="true"] :is(h3,h4) { --op-heading-weight: 600; }
+html[data-op-enabled="true"] h3,
+html[data-op-enabled="true"] h4 { --op-heading-weight: 600; }
 
 /* === Native Math Surface Readability & Overflow (v0.4.1 #33) === */
 html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) [data-op-main-surface="true"] :is(.math-block, .math-inline, .katex-display, .katex, .katex-html, .katex-mathml, mjx-container):not([data-op-owned], [data-op-owned] *, pre, pre *) {

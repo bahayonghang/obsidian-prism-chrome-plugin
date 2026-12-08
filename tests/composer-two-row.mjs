@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { controlGeometry, decodePNG, channelGap } from './measure.mjs';
-import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, applyChatGPTDotsView, applyChatGPTNextGenHome, applyChatGPTWorkUtilityDrawer, applyGeminiExpandedComposer } from './live-fixtures.mjs';
+import { LIVE_SELECTORS, onLiveFixture, injectExtension, patchConfig, applyChatGPTWorkModelCapsule, setChatGPTWorkReasoningEffort, applyChatGPTDotsView, applyChatGPTNextGenHome, applyChatGPTWorkUtilityDrawer, applyGeminiExpandedComposer, applyChatGPTFreeComposer } from './live-fixtures.mjs';
 
 /** The element that visibly paints the Composer Surface card on each host. */
 const CARD = { chatgpt: '[data-composer-layout]', gemini: '.text-input-field' };
@@ -1024,6 +1024,7 @@ export async function checkTwoRowComposer(suite) {
   await checkChatGPTDotsComposer(suite);
   await checkChatGPTWorkUtilityDrawer(suite);
   await checkGeminiExpandedComposer(suite);
+  await checkChatGPTFreeComposer(suite);
 }
 
 /**
@@ -2392,5 +2393,273 @@ async function checkGeminiExpandedComposer(suite) {
     await page.evaluate(() => ObsidianPrismRuntime.stop());
     assert.deepEqual(errors, []);
     console.log(`PASS ${engine} gemini expanded composer: container-type neutralized, 4 palettes, 8px gap, hit-test, toolbox chip, narrow/wide, reversible`);
+  });
+}
+
+/**
+ * 2026-12-07 ChatGPT Free single-line composer regression guard: verifies that unclassified text-labeled
+ * trailing toolbar buttons (such as `Think` / `思考`, without legacy `composer-mode-pill` testid and without
+ * a Model Capsule) are never crushed to 30px or overlapped with `Dictate` (including `.sr-only` text) or
+ * `Start Voice`, preserve compact single-line proportions, support pressed active state, frame-0 CSS safety,
+ * narrow/wide widths, 2-chip two-row upgrade, hit-testing, and exact zero-residue restoration.
+ */
+async function checkChatGPTFreeComposer(suite) {
+  const { engine, artifacts } = suite;
+  const host = 'chatgpt';
+  const s = LIVE_SELECTORS.chatgpt;
+
+  const readFreeMetrics = page => page.evaluate(sel => {
+    const card = document.querySelector(sel.composer);
+    const grid = card?.querySelector(sel.composerGrid);
+    const header = grid?.querySelector('.composer-header');
+    const add = card?.querySelector(sel.add);
+    const editor = card?.querySelector(sel.editor);
+    const think = card?.querySelector('.composer-trailing button[aria-pressed]');
+    const chips = [...(card?.querySelectorAll('.composer-trailing .free-composer-pill') || [])];
+    const dictate = card?.querySelector(sel.dictate);
+    const voice = card?.querySelector(sel.voice);
+    const round = n => Math.round(n * 10) / 10;
+    const box = el => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: round(r.left), right: round(r.right), top: round(r.top), bottom: round(r.bottom), width: round(r.width), height: round(r.height), centerX: round((r.left + r.right) / 2), centerY: round((r.top + r.bottom) / 2) };
+    };
+    const hitMatches = (x, y, target) => {
+      if (!target) return false;
+      const hit = document.elementFromPoint(x, y);
+      return Boolean(hit && (hit === target || target.contains(hit)));
+    };
+    const cardStyle = card ? getComputedStyle(card) : null;
+    const thinkStyle = think ? getComputedStyle(think) : null;
+    const dictateStyle = dictate ? getComputedStyle(dictate) : null;
+    const voiceStyle = voice ? getComputedStyle(voice) : null;
+    const addStyle = add ? getComputedStyle(add) : null;
+    const thinkBox = box(think);
+    const dictateBox = box(dictate);
+    const voiceBox = box(voice);
+    return {
+      compactAttr: card?.getAttribute('data-op-composer-compact') || null,
+      compactGridAttr: grid?.getAttribute('data-op-composer-compact-grid') || null,
+      twoRowGridAttr: grid?.getAttribute('data-op-composer-grid') || null,
+      headerEmptyAttr: header?.getAttribute('data-op-composer-header-empty') || null,
+      headerHeight: header ? round(header.getBoundingClientRect().height) : 0,
+      card: box(card),
+      cardBg: cardStyle?.backgroundColor || '',
+      pageBg: getComputedStyle(document.body).backgroundColor || 'rgb(14, 14, 17)',
+      add: { box: box(add), bg: addStyle?.backgroundColor || '', width: addStyle?.width || '' },
+      editor: box(editor),
+      think: think ? {
+        box: thinkBox,
+        chipAttr: think.getAttribute('data-op-composer-chip') || null,
+        pressed: think.getAttribute('aria-pressed') || null,
+        scrollWidth: think.scrollWidth,
+        clientWidth: think.clientWidth,
+        bg: thinkStyle.backgroundColor,
+        borderColor: thinkStyle.borderTopColor,
+        color: thinkStyle.color,
+        paddingLeft: thinkStyle.paddingLeft,
+        paddingRight: thinkStyle.paddingRight,
+        whiteSpace: thinkStyle.whiteSpace,
+        height: thinkStyle.height,
+        hitLeft: hitMatches(thinkBox.left + 6, thinkBox.centerY, think),
+        hitCenter: hitMatches(thinkBox.centerX, thinkBox.centerY, think),
+        hitRightEdge: hitMatches(thinkBox.right - 4, thinkBox.centerY, think)
+      } : null,
+      chipBoxes: chips.map(c => ({ text: c.textContent.trim(), attr: c.getAttribute('data-op-composer-chip'), box: box(c) })),
+      dictate: dictate ? {
+        box: dictateBox,
+        chipAttr: dictate.getAttribute('data-op-composer-chip') || null,
+        bg: dictateStyle.backgroundColor,
+        borderColor: dictateStyle.borderTopColor,
+        hitLeftEdge: hitMatches(dictateBox.left + 3, dictateBox.centerY, dictate),
+        hitCenter: hitMatches(dictateBox.centerX, dictateBox.centerY, dictate)
+      } : null,
+      voice: voice ? {
+        box: voiceBox,
+        chipAttr: voice.getAttribute('data-op-composer-chip') || null,
+        bg: voiceStyle.backgroundColor,
+        borderColor: voiceStyle.borderTopColor,
+        hitCenter: hitMatches(voiceBox.centerX, voiceBox.centerY, voice)
+      } : null
+    };
+  }, s);
+
+  await onLiveFixture(suite, host, { failure: 'chatgpt-free-composer-failure', initial: { themeMode: 'dark' } }, async ({ page, errors }) => {
+    await applyChatGPTFreeComposer(page, { enabled: true, thinkLabel: 'Think', thinkPressed: false, withEmptyHeader: true });
+
+    const nativeM = await readFreeMetrics(page);
+    assert.ok(nativeM.think && nativeM.dictate && nativeM.voice, `${engine} chatgpt Free native: Think, Dictate, and Start Voice exist`);
+    assert.ok(nativeM.think.box.right <= nativeM.dictate.box.left + 0.5, `${engine} chatgpt Free native: Think sits left of Dictate without overlap`);
+
+    const nativeSnapshot = await cardSnapshot(page, host, { geometry: true });
+    await rememberHostNodes(page);
+
+    await injectExtension(page, suite);
+
+    for (const [theme, palette] of [['dark', 'obsidian'], ['dark', 'warm'], ['light', 'crystal'], ['light', 'alabaster']]) {
+      const label = `${engine} chatgpt Free ${theme} (${palette})`;
+      const paletteKey = theme === 'dark' ? 'palette' : 'lightPreset';
+      await patchConfig(page, { themeMode: theme, [paletteKey]: palette });
+      await page.waitForFunction(([t, p]) =>
+        document.documentElement.getAttribute('data-op-scheme') === t &&
+        document.documentElement.getAttribute('data-op-effective-palette') === p &&
+        document.querySelector('[data-composer-layout]')?.getAttribute('data-op-composer-compact') === 'true',
+        [theme, palette]);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      const m = await readFreeMetrics(page);
+      assert.equal(m.compactAttr, 'true', `${label}: stays compact single-line`);
+      assert.equal(m.compactGridAttr, 'true', `${label}: grid stays compact single-line`);
+      assert.equal(m.twoRowGridAttr, null, `${label}: skips hollow two-row grid`);
+      assert.equal(m.headerEmptyAttr, 'true', `${label}: empty header marked data-op-composer-header-empty`);
+      assert.ok(m.headerHeight <= 0.5, `${label}: empty header collapses to 0px (got ${m.headerHeight}px)`);
+
+      assert.equal(m.think.chipAttr, 'true', `${label}: Think button receives data-op-composer-chip="true"`);
+      assert.ok(m.think.box.width > 50, `${label}: Think is not crushed to 30px (got ${m.think.box.width}px)`);
+      assert.ok(m.think.box.width >= m.think.scrollWidth - 1, `${label}: Think content does not overflow its box (${m.think.box.width} vs scrollWidth ${m.think.scrollWidth})`);
+      assert.ok(Math.abs(m.think.box.height - 30) <= 1, `${label}: Think height is 30px (got ${m.think.box.height}px)`);
+      assert.equal(m.think.paddingLeft, '11px', `${label}: Think left padding is 11px`);
+      assert.equal(m.think.paddingRight, '11px', `${label}: Think right padding is 11px`);
+      assert.equal(m.think.whiteSpace, 'nowrap', `${label}: Think stays single-line nowrap`);
+
+      const thinkRatio = contrastRatioComposited(m.think.color, m.think.bg, m.cardBg);
+      assert.ok(thinkRatio >= 4.5, `${label}: Think label contrast >= 4.5:1 (got ${thinkRatio.toFixed(2)}:1)`);
+
+      const gapThinkDictate = Math.round((m.dictate.box.left - m.think.box.right) * 10) / 10;
+      const gapDictateVoice = Math.round((m.voice.box.left - m.dictate.box.right) * 10) / 10;
+      assert.ok(gapThinkDictate >= 4, `${label}: zero overlap between Think and Dictate (gap=${gapThinkDictate}px)`);
+      assert.ok(gapDictateVoice >= 4, `${label}: crisp gap between Dictate and Start Voice (gap=${gapDictateVoice}px)`);
+      assert.ok(m.add.box.right < m.editor.left && m.editor.right <= m.think.box.left + 0.5, `${label}: order is + | editor | Think | Dictate | Voice`);
+      assert.ok(Math.abs(m.think.box.centerY - m.dictate.box.centerY) <= 3 && Math.abs(m.dictate.box.centerY - m.voice.box.centerY) <= 3, `${label}: trailing buttons align vertically`);
+      assert.ok(m.think.box.left >= m.card.left && m.voice.box.right <= m.card.right + 1, `${label}: all trailing controls stay inside card`);
+
+      assert.equal(m.think.hitLeft, true, `${label}: Think left edge clickable`);
+      assert.equal(m.think.hitCenter, true, `${label}: Think center clickable`);
+      assert.equal(m.think.hitRightEdge, true, `${label}: Think right edge ("k" zone) hits Think without Dictate occlusion`);
+      assert.equal(m.dictate.hitLeftEdge, true, `${label}: Dictate left edge hits Dictate without Think occlusion`);
+      assert.equal(m.dictate.hitCenter, true, `${label}: Dictate center clickable`);
+      assert.equal(m.voice.hitCenter, true, `${label}: Start Voice center clickable`);
+
+      assert.equal(m.dictate.chipAttr, null, `${label}: Dictate with .sr-only text is NOT marked as chip`);
+      assert.ok(Math.abs(m.dictate.box.width - 30) <= 1 && Math.abs(m.dictate.box.height - 30) <= 1, `${label}: Dictate stays 30x30 ghost circle`);
+      assert.equal(m.dictate.bg, 'rgba(0, 0, 0, 0)', `${label}: Dictate stays transparent ghost`);
+      assert.equal(m.voice.chipAttr, null, `${label}: icon-only Start Voice is NOT marked as chip`);
+      assert.ok(Math.abs(m.voice.box.width - 32) <= 1 && Math.abs(m.voice.box.height - 32) <= 1, `${label}: Start Voice stays 32x32 circular pill`);
+      assert.ok(Math.abs(m.add.box.width - 30) <= 1 && Math.abs(m.add.box.height - 30) <= 1, `${label}: + stays 30x30 circular pill`);
+
+      // Pressed/active toggle state check
+      await page.evaluate(() => document.querySelector('.composer-trailing button[aria-pressed]')?.setAttribute('aria-pressed', 'true'));
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const activeM = await readFreeMetrics(page);
+      assert.notEqual(activeM.think.bg, m.think.bg, `${label}: pressed Think visibly shifts background to accent tint`);
+      assert.notEqual(activeM.think.borderColor, m.think.borderColor, `${label}: pressed Think visibly shifts border to accent tint`);
+      const activeRatio = contrastRatioComposited(activeM.think.color, activeM.think.bg, activeM.cardBg);
+      assert.ok(activeRatio >= 4.5, `${label}: pressed Think text contrast >= 4.5:1 (got ${activeRatio.toFixed(2)}:1)`);
+      assert.ok(activeM.dictate.box.left - activeM.think.box.right >= 4, `${label}: pressed Think keeps zero overlap with Dictate`);
+      await page.evaluate(() => document.querySelector('.composer-trailing button[aria-pressed]')?.setAttribute('aria-pressed', 'false'));
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      await assertHostNodesUnchanged(page, label);
+
+      if (engine === 'chromium' && palette === 'obsidian' && artifacts) {
+        await page.locator(CARD.chatgpt).screenshot({ path: path.join(artifacts, `${engine}-chatgpt-free-composer.png`), caret: 'initial' });
+      }
+    }
+
+    // Frame-0 CSS safety: even before JS marks data-op-composer-chip, Layer-1 `width: auto` prevents 30px crush/overlap.
+    await patchConfig(page, { themeMode: 'dark', palette: 'obsidian' });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-op-effective-palette') === 'obsidian');
+    const frame0 = await page.evaluate(sel => {
+      const think = document.querySelector('.composer-trailing button[aria-pressed]');
+      const dictate = document.querySelector(sel.dictate);
+      const had = think.getAttribute('data-op-composer-chip');
+      think.removeAttribute('data-op-composer-chip');
+      const tr = think.getBoundingClientRect();
+      const dr = dictate.getBoundingClientRect();
+      const sw = think.scrollWidth;
+      if (had !== null) think.setAttribute('data-op-composer-chip', had);
+      return { thinkW: Math.round(tr.width * 10) / 10, scrollW: sw, gap: Math.round((dr.left - tr.right) * 10) / 10 };
+    }, s);
+    assert.ok(frame0.gap >= 4 && frame0.thinkW >= frame0.scrollW - 1, `${engine} chatgpt Free frame-0 CSS fallback: zero overlap before chip marking (w=${frame0.thinkW}, scrollW=${frame0.scrollW}, gap=${frame0.gap}px)`);
+
+    // Narrow 360px and wide preset checks without altering host DOM structure.
+    await patchConfig(page, { contentWidth: 'wide' });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-op-content-width') === 'wide');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const wideM = await readFreeMetrics(page);
+    assert.ok(wideM.card.width > 800, `${engine} chatgpt Free wide: card widens under wide preset (got ${wideM.card.width}px)`);
+    assert.ok(wideM.dictate.box.left - wideM.think.box.right >= 4, `${engine} chatgpt Free wide: zero overlap`);
+
+    await patchConfig(page, { contentWidth: 'standard' });
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-op-content-width') === 'standard');
+    await page.evaluate(() => { document.querySelector('.composer-column').style.maxWidth = '360px'; });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const narrowM = await readFreeMetrics(page);
+    assert.ok(narrowM.card.width <= 362, `${engine} chatgpt Free narrow: card constrained to 360px (got ${narrowM.card.width}px)`);
+    assert.ok(narrowM.dictate.box.left - narrowM.think.box.right >= 4, `${engine} chatgpt Free narrow: zero overlap (gap=${narrowM.dictate.box.left - narrowM.think.box.right}px)`);
+    assert.ok(narrowM.editor.width >= 80, `${engine} chatgpt Free narrow: editor keeps usable width (got ${narrowM.editor.width}px)`);
+    assert.ok(narrowM.voice.box.right <= narrowM.card.right + 1, `${engine} chatgpt Free narrow: controls stay inside card`);
+    await page.evaluate(() => {
+      const col = document.querySelector('.composer-column');
+      col.style.removeProperty('max-width');
+      if (!col.getAttribute('style')?.trim()) col.removeAttribute('style');
+    });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    // Full zero-residue restoration across every off switch and stop().
+    for (const [name, off, on] of [
+      ['composerRestyle off', { composerRestyle: false }, { composerRestyle: true }],
+      ['Native Palette', { palette: 'host' }, { palette: 'obsidian' }],
+      ['site disabled', { enableChatGPT: false }, { enableChatGPT: true }],
+      ['extension disabled', { enabled: false }, { enabled: true }]
+    ]) {
+      await patchConfig(page, off);
+      await page.waitForFunction(() => !document.querySelector('[data-op-composer-chip="true"],[data-op-composer-compact="true"],[data-op-composer-compact-grid="true"]'));
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      if (name === 'composerRestyle off' || name === 'Native Palette') {
+        assert.deepEqual(await cardSnapshot(page, host), stripGeometry(nativeSnapshot), `${engine} chatgpt Free ${name}: zero attribute/layout residue`);
+      } else {
+        assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt Free ${name}: exact native composer restored`);
+      }
+      await patchConfig(page, on);
+      await page.waitForFunction(() => document.querySelector('[data-composer-layout]')?.getAttribute('data-op-composer-compact') === 'true');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    await page.waitForFunction(() => !document.querySelector('[data-op-composer-chip="true"],[data-op-composer-compact="true"],[data-op-composer-compact-grid="true"]'));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.deepEqual(await cardSnapshot(page, host, { geometry: true }), nativeSnapshot, `${engine} chatgpt Free stop(): exact native composer restored`);
+    await assertHostNodesUnchanged(page, `${engine} chatgpt Free stop()`);
+    assert.deepEqual(errors, []);
+  });
+
+  // Localized CJK ("思考") + direct text node + 2 trailing chips (Think + Search -> two-row upgrade)
+  await onLiveFixture(suite, host, { failure: 'chatgpt-free-variants-failure', initial: { themeMode: 'dark', palette: 'obsidian' } }, async ({ page, errors }) => {
+    await applyChatGPTFreeComposer(page, { enabled: true, thinkLabel: '思考', directTextNode: true, withEmptyHeader: true });
+    await injectExtension(page, suite);
+    await page.waitForFunction(() => document.querySelector('.composer-trailing button[aria-pressed]')?.getAttribute('data-op-composer-chip') === 'true');
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const cjkM = await readFreeMetrics(page);
+    assert.equal(cjkM.compactAttr, 'true', `${engine} chatgpt Free CJK: stays compact single-line`);
+    assert.equal(cjkM.think.chipAttr, 'true', `${engine} chatgpt Free CJK direct text node: marked data-op-composer-chip`);
+    assert.ok(cjkM.dictate.box.left - cjkM.think.box.right >= 4, `${engine} chatgpt Free CJK: zero overlap with Dictate`);
+    assert.equal(cjkM.think.hitRightEdge, true, `${engine} chatgpt Free CJK: right edge clickable`);
+
+    await applyChatGPTFreeComposer(page, { enabled: true, thinkLabel: 'Think', extraTrailingChip: 'Search', withEmptyHeader: true });
+    await page.evaluate(() => ObsidianPrismRuntime.refresh());
+    await page.waitForFunction(() => document.querySelector('[data-op-composer-grid="true"]') && document.querySelectorAll('[data-op-composer-chip="true"]').length === 2);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const twoChipM = await readFreeMetrics(page);
+    assert.equal(twoChipM.compactAttr, null, `${engine} chatgpt Free 2-chip: upgrades out of compact single-line`);
+    assert.equal(twoChipM.twoRowGridAttr, 'true', `${engine} chatgpt Free 2-chip: uses two-row grid`);
+    assert.equal(twoChipM.chipBoxes.length, 2, `${engine} chatgpt Free 2-chip: both trailing pills present`);
+    assert.ok(twoChipM.chipBoxes[0].box.right <= twoChipM.chipBoxes[1].box.left - 4, `${engine} chatgpt Free 2-chip: Think clears Search`);
+    assert.ok(twoChipM.chipBoxes[1].box.right <= twoChipM.dictate.box.left - 4, `${engine} chatgpt Free 2-chip: Search clears Dictate`);
+    assert.ok(twoChipM.editor.bottom <= twoChipM.chipBoxes[0].box.top + 0.5, `${engine} chatgpt Free 2-chip: editor sits cleanly above toolbar row`);
+
+    await page.evaluate(() => ObsidianPrismRuntime.stop());
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${engine} chatgpt Free composer: Think chip & CJK direct-text zero overlap, 4 palettes, pressed state, frame-0 CSS safety, narrow/wide, 2-chip two-row, reversible`);
   });
 }

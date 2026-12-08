@@ -112,6 +112,7 @@
   const RUNTIME_SURFACE_ATTRS = Object.freeze([
     'data-op-main-surface',
     'data-op-thread-column',
+    'data-op-transcript',
     'data-op-thread-overlaid',
     'data-op-composer-column',
     'data-op-canvas-shell',
@@ -334,10 +335,23 @@
     element.classList.remove('op-thought-hidden');
     thoughts.delete(element);
   }
+  // #69: `::highlight(op-stream-f*)` rules are gated behind this root attribute so that
+  // every non-streaming style recalc can bloom-filter them out instead of matching each
+  // element. It flips at most twice per response (first fade, stream idle / teardown).
+  let streamInkOn = false;
+  function setStreamInk(on) {
+    if (on === streamInkOn) return;
+    streamInkOn = on;
+    const root = document.documentElement;
+    if (!root) return;
+    if (on) setAttr(root, 'data-op-stream-ink', 'true');
+    else removeAttr(root, 'data-op-stream-ink');
+  }
   function clearHighlights() {
     if (fadeFrame) cancelAnimationFrame(fadeFrame);
     fadeFrame = null; fadeEntries = []; lastHighlightPaint = 0; lastHighlightBuckets = ['', '', '', '', ''];
     if (global.CSS?.highlights) fades.forEach(name => CSS.highlights.delete(name));
+    setStreamInk(false);
   }
   function setAuraState(state) {
     if (ambient) {
@@ -411,6 +425,7 @@
       range.setStart(node, start);
       range.setEnd(node, text.length);
     } catch (_) { return; }
+    setStreamInk(true);
     fadeEntries.push({ id: ++nextFadeId, node, start, end: text.length, clampedEnd: text.length, created: performance.now(), range });
     if (fadeEntries.length > 64) fadeEntries = fadeEntries.slice(-64);
     if (!fadeFrame) fadeFrame = requestAnimationFrame(() => paintHighlights(true));
@@ -446,6 +461,72 @@
     if (node.matches?.('[data-testid],[data-turn],[data-message-author-role],[contenteditable="true"],[role="dialog"],[role="navigation"],.code-block,.code-header')) return true;
     if (node.querySelector?.('pre,code,details,form,nav,aside,button,img,code-block,user-query,model-response,[data-turn],[data-message-author-role]')) return true;
     return false;
+  }
+  // #67: Portal overlays (menus, popovers, tooltips) and pure interaction-state class flips
+  // never change anything Prism discovers. Opening Gemini's Model Capsule menu used to schedule
+  // a full scan() on open and another on close; these records are now dropped before any dirty flag.
+  const PORTAL_SELECTOR = '.cdk-overlay-container,.cdk-overlay-popover,[popover],gem-popover,[role="menu"],[role="listbox"],[role="tooltip"],mat-tooltip-component,[data-radix-popper-content-wrapper],.mat-mdc-menu-panel';
+  const PORTAL_PROTECTED = '[data-op-composer-surface],[data-op-main-surface],[data-op-thread-column],[data-op-sidebar-surface],[data-turn],[data-message-author-role],user-query,model-response';
+  const INTERACTION_CLASS_TOKEN = /^(?:cdk-(?:focused|mouse-focused|keyboard-focused|touch-focused|program-focused)|pressed|mat-mdc-tooltip-disabled|mat-ripple(?:-[\w-]+)?|mdc-[\w-]*ripple[\w-]*|mat-mdc-[\w-]*ripple[\w-]*|mat-mdc-focus-indicator|mat-focus-indicator|ng-star-inserted|ng-animating|ng-(?:enter|leave)\d*)$/;
+  const EXPANDABLE_COMPOSER_CONTROL = '[data-op-model-capsule],[data-op-composer-add],[data-op-composer-toolbar] button,[data-op-composer-toolbar] [role="button"]';
+  function portalHostOf(node) {
+    const el = node && node.nodeType === 1 ? node : node?.parentElement;
+    if (!el || typeof el.closest !== 'function') return null;
+    const portal = el.closest(PORTAL_SELECTOR);
+    if (!portal || portal.querySelector?.(PORTAL_PROTECTED)) return null;
+    return portal;
+  }
+  const INERT_INSERT_SELECTOR = '.mat-ripple,.mat-ripple-element,.mdc-button__ripple,.mat-mdc-button-ripple,.mat-mdc-focus-indicator';
+  function isPortalNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (Adapters.isOwned(node)) return true;
+    if (typeof node.matches === 'function' && node.matches(INERT_INSERT_SELECTOR) && !node.firstElementChild) return true;
+    if (typeof node.matches === 'function' && node.matches(PORTAL_SELECTOR)) return !node.querySelector?.(PORTAL_PROTECTED);
+    return Boolean(portalHostOf(node));
+  }
+  // Disclosure-state tokens (e.g. Gemini's capsule chevron `gem-icon.dropdown-icon.open`) are
+  // cosmetic only inside an expandable composer control; elsewhere `open` may mean real layout.
+  const DISCLOSURE_CLASS_TOKEN = /^(?:open|opened|expanded|is-open|is-expanded)$/;
+  function classTokenDiffIsCosmetic(record) {
+    // attributeOldValue is on, so null means the class attribute was absent before.
+    if (record.oldValue !== null && typeof record.oldValue !== 'string') return false;
+    const previous = record.oldValue || '';
+    const now = record.target?.getAttribute?.('class') || '';
+    if (now === previous) return true;
+    const before = new Set(previous.split(/\s+/).filter(Boolean));
+    const after = new Set(now.split(/\s+/).filter(Boolean));
+    let inControl;
+    const cosmetic = token => {
+      if (INTERACTION_CLASS_TOKEN.test(token)) return true;
+      if (!DISCLOSURE_CLASS_TOKEN.test(token)) return false;
+      if (inControl === undefined) inControl = Boolean(record.target?.closest?.(EXPANDABLE_COMPOSER_CONTROL));
+      return inControl;
+    };
+    for (const token of after) if (!before.has(token) && !cosmetic(token)) return false;
+    for (const token of before) if (!after.has(token) && !cosmetic(token)) return false;
+    return true;
+  }
+  function isIgnorablePortalRecord(record) {
+    // A target already detached from the document cannot affect any surface; its removal was
+    // reported on the still-connected parent (Gemini closes the capsule menu, then flips classes
+    // inside the removed subtree, where closest() can no longer reach the portal host).
+    if (record.target?.isConnected === false) return true;
+    if (record.type === 'childList') {
+      if (portalHostOf(record.target)) return true;
+      const added = record.addedNodes || [];
+      const removed = record.removedNodes || [];
+      if (!added.length && !removed.length) return false;
+      for (let i = 0; i < added.length; i++) if (!isPortalNode(added[i])) return false;
+      for (let i = 0; i < removed.length; i++) if (!isPortalNode(removed[i])) return false;
+      return true;
+    }
+    if (record.type === 'attributes') {
+      if (portalHostOf(record.target)) return true;
+      if (record.attributeName === 'class') return classTokenDiffIsCosmetic(record);
+      if (record.attributeName === 'aria-expanded') return Boolean(record.target?.closest?.(EXPANDABLE_COMPOSER_CONTROL));
+      return false;
+    }
+    return record.type === 'characterData' && Boolean(portalHostOf(record.target));
   }
   function isRelevantClassTarget(node) {
     if (!node || node.nodeType !== 1) return false;
@@ -498,6 +579,7 @@
         }
       }
       const enclosed = findEnclosingTurn(record.target);
+      if (!enclosed && isIgnorablePortalRecord(record)) continue;
       const targetEl = record.target && record.target.nodeType === 1 ? record.target : record.target?.parentElement;
       if (record.type === 'characterData') {
         const isAssistant = enclosed ? enclosed.role === 'assistant' : adapter.isAssistantNode(record.target);
@@ -1493,6 +1575,9 @@
     add(nextPrimary,'data-op-main-surface');
     const threadCols = adapter.threadColumns?.() || [];
     for (const element of threadCols) add(element,'data-op-thread-column');
+    if (cfg.contentWidth === 'wide' || cfg.contentWidth === 'full') {
+      for (const { element, attribute } of adapter.contentWidthMarkers?.() || []) add(element, attribute);
+    }
     const composer = adapter.composerSurface?.() || null;
     for (const element of adapter.composerColumns?.(composer) || []) add(element,'data-op-composer-column');
     const firstTurn = aTurns[0] || uTurns[0];
@@ -1557,17 +1642,18 @@
           add(grid?.element, 'data-op-composer-compact-grid');
         } else {
           add(grid?.element,'data-op-composer-grid');
-          for (const element of adapter.composerEmptyHeaders?.(composer, grid) || []) add(element, 'data-op-composer-header-empty');
         }
+        for (const element of adapter.composerEmptyHeaders?.(composer, grid) || []) add(element, 'data-op-composer-header-empty');
         for (const [slot, element] of Object.entries(grid?.slots || {})) add(element,`data-op-composer-${slot}`);
         const toolbar = adapter.composerToolbar?.(grid?.trailing, modelTrigger) || grid?.trailing || null;
         add(toolbar,'data-op-composer-toolbar');
         add(adapter.composerAddTrigger?.(composer),'data-op-composer-add');
         add(modelTrigger,'data-op-model-capsule');
         add(adapter.modelCapsuleSlot?.(toolbar,modelTrigger),'data-op-model-capsule-item');
-        add(adapter.composerPrimaryAction?.(composer),'data-op-composer-primary-action');
+        const primaryAction = adapter.composerPrimaryAction?.(composer) || null;
+        add(primaryAction,'data-op-composer-primary-action');
         for (const element of adapter.composerAttachments?.(composer) || []) add(element,'data-op-composer-attachment');
-        for (const element of adapter.composerChips?.(composer) || []) add(element,'data-op-composer-chip');
+        for (const element of adapter.composerChips?.(composer, toolbar, primaryAction) || []) add(element,'data-op-composer-chip');
       }
       // Backdrops belong to the page canvas, not the input card. Keep their
       // reversible bridge independent of the optional composer restyling,
@@ -2105,7 +2191,7 @@
       observedBody=document.body;
       observerCapturesOldValue = Boolean(cfg.streamChoreography && motionAllowed());
       if(observedBody) {
-        observer.observe(observedBody,{childList:true,subtree:true,characterData:true,characterDataOldValue:observerCapturesOldValue,attributes:true,attributeFilter:['hidden','open','class','aria-hidden','aria-expanded','aria-current','aria-selected','data-active','data-is-streaming','data-selected-reasoning-effort']});
+        observer.observe(observedBody,{childList:true,subtree:true,characterData:true,characterDataOldValue:observerCapturesOldValue,attributes:true,attributeOldValue:true,attributeFilter:['hidden','open','class','aria-hidden','aria-expanded','aria-current','aria-selected','data-active','data-is-streaming','data-selected-reasoning-effort']});
         documentObserver.observe(observedBody,{attributes:true,attributeFilter:['class','data-theme']});
       }
     }

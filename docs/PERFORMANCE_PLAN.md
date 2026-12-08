@@ -75,3 +75,38 @@
 
 - 本计划涉及的全部自动化门禁（`npm run check`、`npm test`、`node tests/perf-benchmark.mjs --assert`、有头 Chromium 全量套件、Firefox 全量套件与双次确定性打包 SHA-256 核验）记录见 [TESTING.md](TESTING.md)。
 - 离线合成/探针夹具无法替代真实登录会话中的服务端流式帧率、账号实验布局或长对话内存曲线；真实 ChatGPT / Gemini 页面的手动复看项保持未勾选状态，待所有者在已登录环境实测确认。
+
+---
+
+## 4. v0.4.8 增量：模型胶囊点击卡顿与样式重算（Spec `#66` / Tickets `#67`–`#70`）
+
+> **起因**：Gemini 点击 `Model Capsule` 展开/收起模型菜单时有明显卡顿和粘滞感。Ego Lite 上已登录会话用 LoAF + CDP Tracing（`SelectorStats`/`invalidationTracking`）测得：长帧主要来自 Gemini 自身同步触发的强制样式重算（`focus()`、`showPopover()`），其中 Prism 选择器约占选择器匹配耗时的一半；另外每次开/关菜单都会让 Prism 额外跑 2 次全量 `scan()`。首次（冷）展开还包含宿主的懒加载帧，这部分不归 Prism。
+
+| 根因 | Ticket | 修复 |
+|---|---|---|
+| CDK overlay、`[popover]`、菜单 portal 的增删，按钮焦点/ripple 等交互态 class 翻转，以及胶囊 `aria-expanded` 变化都会触发全量 `scan()` | `#67` | 在 `MutationObserver` 中筛掉这类记录：portal 宿主（不含 Prism 受保护面）里的变更忽略；class 变化用 `attributeOldValue` 比对 token 差异，只有交互态 token 变化时才忽略；可展开的 composer 控件的 `aria-expanded` 变化也忽略。`findComposerChips` 排除 `[popover]`/menu/listbox/tooltip。 |
+| 根级 `html[data-op-*] :is(a, b, …)` 这类多参数 `:is()`/`:where()` 规则 Chrome 无法按最右复合选择器分桶，每个元素都要逐条匹配 | `#68` | 展开为逐条选择器，只把必要的复合选择器包进 `:where()`，再用永不命中的 `:not(.op-spec-pad…)` 把特异性补回原值；`scripts/check.mjs` 新增门禁：内容脚本 CSS 中根级不可分桶选择器数量必须为 0。 |
+| 五条 `::highlight(op-stream-fN)` 规则在不流式输出时也参与每次重算 | `#69` | 规则加上 `html[data-op-stream-ink="true"]` 门，只在流式淡入期间打开（`addTextFade` 时打开，`clearHighlights` 时关闭）；属性不在时由 bloom filter 直接排除，关闭后无残留。 |
+| ChatGPT `:not(:has([class*="transcriptContent"]))` 让任意 class 变化都使整篇文档样式失效 | `#70` | 运行时给 transcript 容器打上可逆标记 `data-op-transcript`（`adapter.contentWidthMarkers()`，仅在 `wide`/`full` 时打），CSS 改为 `:has([data-op-transcript="true"])`；`check.mjs` 禁止在 `:has()` 参数中使用子串类属性选择器。 |
+
+### 4.1 离线基准实测（Playwright Chromium，`node tests/perf-benchmark.mjs`）
+
+| 指标 | 修复前 | 修复后 |
+|---|---:|---:|
+| ChatGPT 25× 单帧滚动（`script+recalc+layout`） | 52–83 ms（`:has` 整篇失效） | **≈0.96 ms** |
+| ChatGPT 25× 流式 recalc | 114–207 ms | **≈57 ms** |
+| Portal 菜单开关 ×6（`portalChurn`）引发的全量 `scan()` | 每轮 1–2 次 | **0** |
+| 强制全量重算 ×40 中 Prism 的额外耗时：ChatGPT 1× / 25× | 252 / 1,049 ms | **147 / 551 ms**（−42% / −47%） |
+| 强制全量重算 ×40 中 Prism 的额外耗时：Gemini 1× / 25× | 127 / 616 ms | **82 / 463 ms**（−36% / −25%） |
+
+新增门禁（在 25× 夹具上断言）：`portalScans = 0`，`styleRecalcRatio <= 8`（启用 Prism 时的全量重算耗时 ÷ 宿主原生耗时；本次实测 ChatGPT ×6.66、Gemini ×4.53）。其余 v0.4.5 门禁不变，全部通过（ChatGPT 25× `init 196.6ms` / `scan 12.7ms`，Gemini 25× `init 187ms` / `scan 14.5ms`）。
+
+### 4.2 遗留热点与线上复看
+
+- 遗留热点（后续候选，未在本轮处理）：Gemini `[data-op-main-surface] :is(.math-block, .katex…)` 实际上近似全局匹配；`code-block:has(.code-block)`；`user-query :has(...)`。
+- 线上复看（2026-12-07，Ego Lite，已登录 Gemini 首页，热启动后每轮开/关一次胶囊）：
+  - **样式重算**：单次重算最大值从 `25.0 ms` 降到 `10.2–12.8 ms`；每次展开的重算总耗时从 `63.0 ms`（14 次）降到 `39.2–49.4 ms`（11–15 次）；收起时单次重算最大值从 `14.4 ms` 降到 `10.6–13.7 ms`（稳定轮次）。展开过程中长任务总耗时（`>6 ms`）从 `174 ms` 降到 `107–161 ms`，首轮仍为 `188 ms`，其余主要是 Gemini 自身脚本。
+  - **其他扩展的干扰**：Ego 中另装的扩展（`njgedj…/show_ranking/ranking/utils.js` 与一个密码管理器的 autofill overlay）每次展开约占 `15 ms` JS，不属于 Prism。
+  - **全量 `scan()`**：第一次线上复测仍有 3 轮开关触发 7 次扫描。回放实录的 `MutationObserver` 记录后找到两处漏网：① 胶囊内下拉箭头 `gem-icon.dropdown-icon` 每次开关切换的 `open` class；② Gemini 收起菜单后，仍在已脱离文档的菜单子树（`div.popover-menu`）上改 class、删子节点，此时 `closest()` 已找不到 portal 宿主。每次漏网约产生 `3–14 ms` 的 `scan()`。修复：在可展开的 composer 控件内，把 `open`/`expanded` 一类展开态 token 视为纯外观变化；目标节点已脱离文档的记录直接忽略（删除本身由仍在文档中的父节点上报）。两处都补了回归测试。修复①生效后线上实测：空闲 `4.2 s` 扫描 0 次，展开 0 次，收起偶发 1 次（即②）；用最终过滤器回放 10 轮真实开关，漏网记录为 0。
+- 离线门禁现状：最终代码下 `perf-benchmark --assert` 唯一失败项是 ChatGPT 25× `scan+E` `16.0 ms`，超出 `15 ms` 预算（同日早些时候同一 `scan()` 代码测得 `12.7 ms`）。在同一台机器上交替运行、对比有无本轮两处过滤器改动：有改动 `16.2/16.2 ms`，无改动 `16.4/16.5 ms`，可见与这两处改动无关，判断是机器负载造成的漂移。预算未调整，待在空闲机器上复跑确认。
+

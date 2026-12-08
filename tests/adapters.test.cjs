@@ -3317,3 +3317,174 @@ test('v0.4.7 review: computeComposerMinWidth prevents overflow in narrow columns
     composerWidth: 280
   }), 200, '<=540px viewport with open sidebar caps min-width to 200');
 });
+
+test('ChatGPT Free trailing text-labeled toolbar buttons are classified as composerChips while icon-only/sr-only/mat-icon/symbol/primary controls stay excluded', () => {
+  const A = adapters();
+  const buildFreeToolbar = (trailingButtons, { host = 'chatgpt', withModel = false, withLeadingChip = false } = {}) => {
+    const { doc, body, el } = makeDoc(host);
+    const main = el('main');
+    const composer = el('div', host === 'chatgpt' ? { 'data-composer-layout': 'single-line' } : { class: 'text-input-field' });
+    const grid = el('div', { class: 'composerGrid' }, { style: { display: 'grid', visibility: 'visible', opacity: '1' } });
+    const leading = el('div', { class: 'composer-leading' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'leading', gridColumnStart: 'leading' } });
+    const addBtn = el('button', { type: 'button', 'aria-label': 'Add files and more' });
+    addBtn.append(el('svg', { 'aria-hidden': 'true' }));
+    leading.append(addBtn);
+    if (withLeadingChip) {
+      leading.append(el('button', { type: 'button', 'data-testid': 'composer-mode-pill' }, { textContent: 'Search' }));
+    }
+    const primary = el('div', { class: 'composer-primary' }, { style: { display: 'block', visibility: 'visible', opacity: '1', gridRowStart: 'primary', gridColumnStart: 'primary' } });
+    primary.append(el('div', { id: 'prompt-textarea', contenteditable: 'true', role: 'textbox' }));
+    const trailing = el('div', { class: 'composer-trailing' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'trailing', gridColumnStart: 'trailing' } });
+    if (withModel) {
+      const modelBtn = el('button', { type: 'button', 'aria-label': 'Select ChatGPT model', 'data-selected-reasoning-effort': 'high' });
+      modelBtn.append(el('span', {}, { textContent: 'High' }));
+      trailing.append(modelBtn);
+    }
+    for (const node of trailingButtons(el)) trailing.append(node);
+    grid.append(leading, primary, trailing);
+    composer.append(grid);
+    main.append(composer);
+    body.append(main);
+    return { doc, composer, grid, leading, trailing, ad: A.forHost(host, doc) };
+  };
+
+  // 1) English Think (svg + span), wrapped Reason, CJK 2-char 思考, 1-char 想, direct text node, text-labeled Voice.
+  let thinkBtn, wrappedReasonBtn, cjk2Btn, cjk1Btn, directTextBtn, textVoiceBtn;
+  let dictateIconBtn, svgTitleBtn, srOnlyBtn, clippedHiddenBtn, symbolBtn, voiceIconBtn, sendBtn;
+  const freeCase = buildFreeToolbar(el => {
+    thinkBtn = el('button', { type: 'button', 'aria-pressed': 'false' });
+    thinkBtn.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: 'Think' }));
+
+    const wrap = el('div');
+    wrappedReasonBtn = el('button', { type: 'button' });
+    wrappedReasonBtn.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: 'Reason' }));
+    wrap.append(wrappedReasonBtn);
+
+    cjk2Btn = el('button', { type: 'button' });
+    cjk2Btn.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: '思考' }));
+
+    cjk1Btn = el('button', { type: 'button' });
+    cjk1Btn.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: '想' }));
+
+    // Simulate live DOM direct text node alongside an SVG icon.
+    directTextBtn = el('button', { type: 'button' });
+    const directSvg = el('svg', { 'aria-hidden': 'true' });
+    const textNode = { nodeType: 3, nodeValue: 'Think', nextSibling: null };
+    directSvg.nextSibling = textNode;
+    directTextBtn.firstChild = directSvg;
+    directTextBtn.nextSibling = null;
+    directTextBtn.append(directSvg);
+
+    textVoiceBtn = el('button', { type: 'button', 'data-composer-voice-start': 'true', 'aria-label': 'Start Voice' });
+    textVoiceBtn.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: 'Voice' }));
+
+    dictateIconBtn = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    dictateIconBtn.append(el('svg', { 'aria-hidden': 'true' }));
+
+    svgTitleBtn = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    const titledSvg = el('svg');
+    titledSvg.append(el('title', {}, { textContent: 'Dictate' }));
+    svgTitleBtn.append(titledSvg);
+
+    srOnlyBtn = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    srOnlyBtn.append(el('svg', { 'aria-hidden': 'true' }), el('span', { class: 'sr-only' }, { textContent: 'Dictate' }));
+
+    clippedHiddenBtn = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    clippedHiddenBtn.append(
+      el('svg', { 'aria-hidden': 'true' }),
+      el('span', {}, { textContent: 'Hidden', style: { display: 'block', visibility: 'visible', opacity: '1', overflowX: 'hidden', width: '1px', height: '16px' } })
+    );
+
+    symbolBtn = el('button', { type: 'button', 'aria-label': 'Dismiss' }, { textContent: '×' });
+
+    voiceIconBtn = el('button', { type: 'button', 'aria-label': 'Start Voice', 'data-composer-voice-start': 'true' });
+    voiceIconBtn.append(el('svg', { 'aria-hidden': 'true' }));
+
+    sendBtn = el('button', { type: 'button', 'data-testid': 'send-button', 'aria-label': 'Send prompt' }, { textContent: 'Send' });
+
+    return [thinkBtn, wrap, cjk2Btn, cjk1Btn, directTextBtn, textVoiceBtn, dictateIconBtn, svgTitleBtn, srOnlyBtn, clippedHiddenBtn, symbolBtn, voiceIconBtn, sendBtn];
+  });
+
+  const foundChips = [...freeCase.ad.composerChips(freeCase.composer)];
+  const expectedChips = [thinkBtn, wrappedReasonBtn, cjk2Btn, cjk1Btn, directTextBtn, textVoiceBtn];
+  assert.deepEqual(
+    foundChips,
+    expectedChips,
+    'detects every visible text-labeled toolbar button and excludes icon-only/sr-only/clipped/symbol/primary buttons'
+  );
+
+  // 2) Gemini <mat-icon fonticon="mic">mic</mat-icon> ligature icon is NOT misclassified as a text chip.
+  const gemCase = (() => {
+    const { doc, body, el } = makeDoc('gemini');
+    const chatWindow = el('chat-window');
+    const composer = el('div', { class: 'text-input-field' }, { style: { display: 'grid', visibility: 'visible', opacity: '1' } });
+    const leading = el('div', { class: 'leading-actions-wrapper' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'leading-actions', gridColumnStart: 'leading-actions' } });
+    leading.append(el('button', { type: 'button', 'aria-label': 'Open upload file menu' }));
+    const primary = el('div', { class: 'text-input-field_textarea-wrapper' }, { style: { display: 'block', visibility: 'visible', opacity: '1', gridRowStart: 'text-input', gridColumnStart: 'text-input' } });
+    primary.append(el('div', { class: 'ql-editor', contenteditable: 'true', role: 'textbox' }));
+    const trailing = el('div', { class: 'trailing-actions-wrapper' }, { style: { display: 'flex', visibility: 'visible', opacity: '1', gridRowStart: 'trailing-actions', gridColumnStart: 'trailing-actions' } });
+    const micBtn = el('button', { type: 'button', 'aria-label': 'Microphone' });
+    micBtn.append(el('mat-icon', { class: 'mat-icon google-symbols', fonticon: 'mic' }, { textContent: 'mic' }));
+    trailing.append(micBtn);
+    composer.append(leading, primary, trailing);
+    chatWindow.append(composer);
+    body.append(chatWindow);
+    return { composer, ad: A.forHost('gemini', doc) };
+  })();
+  assert.deepEqual([...gemCase.ad.composerChips(gemCase.composer)], [], 'Gemini mat-icon ligature text is never misclassified as a composer chip');
+
+  // 3) Compact single-line gating: 1 trailing Think chip stays compact; 2+ trailing chips, leading chip, or Model Capsule upgrades to two-row.
+  const singleThink = buildFreeToolbar(el => {
+    const t = el('button', { type: 'button', 'aria-pressed': 'false' });
+    t.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: 'Think' }));
+    const d = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    d.append(el('svg', { 'aria-hidden': 'true' }));
+    const v = el('button', { type: 'button', 'aria-label': 'Start Voice', 'data-composer-voice-start': 'true' });
+    v.append(el('svg', { 'aria-hidden': 'true' }));
+    return [t, d, v];
+  });
+  assert.equal(
+    singleThink.ad.isCompactSingleLineComposer(singleThink.composer, singleThink.ad.composerGrid(singleThink.composer), null),
+    true,
+    'ChatGPT Free single trailing Think chip without Model Capsule stays compact single-line'
+  );
+
+  const twoTrailing = buildFreeToolbar(el => {
+    const t1 = el('button', { type: 'button' });
+    t1.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: 'Think' }));
+    const t2 = el('button', { type: 'button' });
+    t2.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: 'Search' }));
+    const d = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    d.append(el('svg', { 'aria-hidden': 'true' }));
+    return [t1, t2, d];
+  });
+  assert.equal(
+    twoTrailing.ad.isCompactSingleLineComposer(twoTrailing.composer, twoTrailing.ad.composerGrid(twoTrailing.composer), null),
+    false,
+    '2+ trailing chips upgrade to two-row layout so editor is not squeezed'
+  );
+
+  const withLeading = buildFreeToolbar(el => {
+    const d = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    d.append(el('svg', { 'aria-hidden': 'true' }));
+    return [d];
+  }, { withLeadingChip: true });
+  assert.equal(
+    withLeading.ad.isCompactSingleLineComposer(withLeading.composer, withLeading.ad.composerGrid(withLeading.composer), null),
+    false,
+    'non-trailing (leading) chip disables compact single-line mode'
+  );
+
+  const withModel = buildFreeToolbar(el => {
+    const t = el('button', { type: 'button' });
+    t.append(el('svg', { 'aria-hidden': 'true' }), el('span', {}, { textContent: 'Think' }));
+    const d = el('button', { type: 'button', 'aria-label': 'Dictate' });
+    d.append(el('svg', { 'aria-hidden': 'true' }));
+    return [t, d];
+  }, { withModel: true });
+  assert.equal(
+    withModel.ad.isCompactSingleLineComposer(withModel.composer, withModel.ad.composerGrid(withModel.composer), withModel.ad.modelSelectorTrigger()),
+    false,
+    'Model Capsule disables compact single-line mode even with trailing Think chip'
+  );
+});

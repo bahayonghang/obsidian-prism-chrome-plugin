@@ -520,21 +520,23 @@ html[data-op-enabled="true"][data-op-ligatures="false"] code {
 /* ==========================================================================
    4. 5-TIER VELVET STREAM INK FADE-IN (Ported from RMvdesi/obsidian-prism)
    Progressive enhancement; readable throughout, no DOM wrapping.
+   Gated by html[data-op-stream-ink] (set only while fades exist) so idle style
+   recalcs fast-reject these rules instead of matching every element (#69).
    ========================================================================== */
 
-::highlight(op-stream-f0) {
+html[data-op-stream-ink="true"] ::highlight(op-stream-f0) {
   color: color-mix(in srgb, var(--op-fg, currentColor) 60%, transparent);
 }
-::highlight(op-stream-f1) {
+html[data-op-stream-ink="true"] ::highlight(op-stream-f1) {
   color: color-mix(in srgb, var(--op-fg, currentColor) 70%, transparent);
 }
-::highlight(op-stream-f2) {
+html[data-op-stream-ink="true"] ::highlight(op-stream-f2) {
   color: color-mix(in srgb, var(--op-fg, currentColor) 80%, transparent);
 }
-::highlight(op-stream-f3) {
+html[data-op-stream-ink="true"] ::highlight(op-stream-f3) {
   color: color-mix(in srgb, var(--op-fg, currentColor) 85%, transparent);
 }
-::highlight(op-stream-f4) {
+html[data-op-stream-ink="true"] ::highlight(op-stream-f4) {
   color: color-mix(in srgb, var(--op-fg, currentColor) 94%, transparent);
 }
 

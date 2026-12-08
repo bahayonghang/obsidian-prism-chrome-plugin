@@ -36,7 +36,9 @@ test('each site declares its native reading width and the elements that actually
     '[data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"])',
     '[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])',
     '[data-user-message-bubble="true"]',
-    '[data-message-author-role="user"] :where(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"])',
+    '[data-message-author-role="user"] .bg-token-message-surface',
+    '[data-message-author-role="user"] .user-message-bubble-color',
+    '[data-message-author-role="user"] [data-testid="user-message-bubble"]',
     '[data-message-author-role="user"] > div:not(:has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"]))',
     '[data-testid="user-message"]',
     '[data-turn="user"] .user-message-bubble-color',
@@ -67,7 +69,8 @@ test('each site declares its native reading width and the elements that actually
     'user-query :has(.user-query-bubble-with-background)',
     'user-query .user-query-bubble-with-background',
     'user-query-content.user-query-bubble-with-background',
-    'user-query .user-query-bubble-with-background :is(.query-text, .query-text-line)',
+    'user-query .user-query-bubble-with-background .query-text',
+    'user-query .user-query-bubble-with-background .query-text-line',
     'user-query .user-query-bubble-with-background > *'
   ], 'Gemini: uncapped user-query hierarchy, text wrappers, and proportional bubble targets');
   assert.deepEqual(gemini.composerTargets, [
@@ -76,6 +79,10 @@ test('each site declares its native reading width and the elements that actually
     '.input-area-container :has(input-area-v2)',
     '.input-area-container input-area-v2'
   ], 'Gemini: uncapped input wrappers and synchronized input area');
+  assert.deepEqual(chatgpt.hasMarkers, [
+    { attribute: 'data-op-transcript', scope: 'main', selector: '[class*="transcriptContent"]' }
+  ], 'ChatGPT: transcript class match inside :has() is mirrored onto a runtime marker (#70)');
+  assert.deepEqual(gemini.hasMarkers, []);
   for (const spec of [chatgpt, gemini]) {
     for (const selector of [...spec.targets, ...spec.userTurnTargets, ...spec.composerTargets]) {
       assert.doesNotMatch(selector, /data-op-/, 'declared limiters are host selectors, never extension markers');
@@ -155,7 +162,11 @@ function cssWidthLimiters(host) {
       assert.ok(hostMatch, `Content Width Presets rule must be host-scoped (no unguarded host-agnostic rule): "${selector}"`);
       assert.equal(hostMatch[1], host, `styles/host-${host}.css must only declare ${host} width rules`);
       // Drop the root gate (the first compound); what remains is the limiter, or an :is() list of limiters.
-      const limiter = selector.slice(selector.indexOf(' ') + 1);
+      let limiter = selector.slice(selector.indexOf(' ') + 1);
+      // v0.4.8 #68: bucketable rewrites wrap a lower-specificity limiter as :where(X) plus a never-matching
+      // :not(...op-spec-pad...) that restores the original :is() specificity; the limiter itself is X.
+      limiter = limiter.replace(/:not\((?:op-spec-pad ?)*(?:op-spec-pad)?(?:#op-spec-pad)*(?:\.op-spec-pad)*\)/g, '')
+        .replace(/:where\(([^(),]*)\)/g, '$1');
       const list = limiter.match(/^:is\((.*)\)$/);
       out.push(...(list ? splitTopLevel(list[1]) : [limiter]));
     }
@@ -169,8 +180,13 @@ test('static guard: styles/host-*.css width rules size exactly the limiters each
     const block = contentWidthBlockCss(host);
     assert.equal(/820px/.test(block), false, `styles/host-${host}.css Content Width Presets must not hardcode an 820px ceiling`);
     const spec = plain(A.forHost(host, {}).contentWidth);
+    // v0.4.8 #70: inside :has() the CSS tests the runtime marker that mirrors a declared host selector.
+    const unalias = selector => (spec.hasMarkers || []).reduce(
+      (text, marker) => text.split(`:has([${marker.attribute}="true"]`).join(`:has(${marker.selector}`),
+      selector
+    );
     assert.deepEqual(
-      cssWidthLimiters(host).sort(),
+      cssWidthLimiters(host).map(unalias).sort(),
       [...spec.targets, ...spec.userTurnTargets, ...spec.composerTargets].sort(),
       `${host}: host-${host}.css and src/adapters.js list the same width limiters`
     );

@@ -188,6 +188,77 @@ function validateTemmlSelectors(rules) {
   }
 }
 validateTemmlSelectors(parseCssRules(temmlCssCode));
+
+// v0.4.8 #68 / #70: style-recalc cost guards for every content-script stylesheet.
+function selectorCompounds(selector) {
+  const parts = [];
+  let depth = 0, quote = '', current = '';
+  for (const ch of selector) {
+    if (quote) { current += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    if (depth === 0 && (ch === ' ' || ch === '>' || ch === '+' || ch === '~')) {
+      if (current.trim()) parts.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+/** True when Chrome can file the rule under an id / class / attribute / tag bucket (single-argument :is()/:where() included). */
+function isBucketableCompound(compound) {
+  let depth = 0, top = '';
+  for (const ch of compound) { if (ch === '(') depth++; if (depth === 0) top += ch; if (ch === ')') depth--; }
+  const simple = top.replace(/::?[\w-]+/g, '');
+  if (/[#.[]/.test(simple) || /^[a-zA-Z][\w-]*/.test(simple)) return true;
+  // A single-argument :is()/:where() is filed under its argument's rightmost compound; ancestors inside it
+  // are invisible to the ancestor bloom filter.
+  const single = compound.match(/^:(?:is|where)\((.*)\)$/);
+  if (!single || splitTopLevelSelectors(single[1]).length !== 1) return false;
+  return isBucketableCompound(selectorCompounds(single[1].trim()).at(-1));
+}
+/** Balanced arguments of every :has(...) in a selector. */
+function hasArguments(selector) {
+  const out = [];
+  for (let i = selector.indexOf(':has('); i !== -1; i = selector.indexOf(':has(', i + 1)) {
+    let depth = 0;
+    for (let j = i + 4; j < selector.length; j++) {
+      if (selector[j] === '(') depth++;
+      else if (selector[j] === ')' && --depth === 0) { out.push(selector.slice(i + 5, j)); break; }
+    }
+  }
+  return out;
+}
+// Root gates whose attribute is normally absent: the ancestor bloom filter rejects these rules cheaply.
+const TRANSIENT_ROOT_GATES = ['data-op-stream-ink'];
+function* contentScriptSelectors() {
+  const files = new Set();
+  for (const group of chrome.content_scripts) for (const file of group.css || []) if (file.startsWith('styles/')) files.add(file);
+  for (const file of files) {
+    const walk = function* (rules) {
+      for (const rule of rules) {
+        if (rule.isAtRule) { if (!/^@keyframes\b/i.test(rule.selector)) yield* walk(rule.nested); continue; }
+        for (const selector of splitTopLevelSelectors(rule.selector.replace(/\s+/g, ' '))) yield { file, selector };
+      }
+    };
+    yield* walk(parseCssRules(read(file).replace(/\/\*[\s\S]*?\*\//g, '')));
+  }
+}
+const rootOnlyUnbucketed = [];
+for (const { file, selector } of contentScriptSelectors()) {
+  for (const argument of hasArguments(selector)) {
+    assert(!/\[\s*class\s*[*^$~|]?=/.test(argument), `${file}: class attribute selector inside :has() forces whole-document :has() invalidation on every class change; mirror it onto a data-op-* marker (#70): "${selector}"`);
+  }
+  const compounds = selectorCompounds(selector);
+  const ancestors = compounds.slice(0, -1);
+  if (isBucketableCompound(compounds.at(-1)) || !ancestors.every(compound => /^(?:html|:root)\b/.test(compound))) continue;
+  if (TRANSIENT_ROOT_GATES.some(gate => (ancestors[0] || '').includes(`[${gate}`))) continue;
+  rootOnlyUnbucketed.push(`${file}: ${selector}`);
+}
+assert.equal(rootOnlyUnbucketed.length, 0, `Selectors whose rightmost compound cannot be bucketed and whose only ancestor gate is the root element are matched against every element on every style recalc (#68). Expand :is()/:where() into a selector list that keeps specificity:\n${rootOnlyUnbucketed.join('\n')}`);
 const html = read('popup/popup.html');
 assert(!/\son[a-z]+\s*=/i.test(html), 'Popup cannot use inline event handlers');
 for (const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
