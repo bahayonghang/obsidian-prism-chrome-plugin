@@ -55,6 +55,7 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-pale
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) :is([data-message-author-role],[data-turn="assistant"],[data-testid="assistant-message"],.agent-turn) a:not([role="button"]) {
   color: var(--op-link) !important;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"] :is([data-message-author-role="assistant"] .code-header,[data-turn="assistant"] .code-header,[data-testid="code-block-header"],[data-test-id="code-block-header"]) */
 html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"] [data-message-author-role="assistant"] .code-header,
 html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"] [data-turn="assistant"] .code-header,
 html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"] :where([data-testid="code-block-header"]):not(.op-spec-pad.op-spec-pad),
@@ -63,6 +64,7 @@ html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"]
   top: 0;
   z-index: 5;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"]:not([data-op-effective-palette="host"]) :is([data-message-author-role="assistant"] .code-header,[data-turn="assistant"] .code-header,[data-testid="code-block-header"],[data-test-id="code-block-header"]) */
 html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"]:not([data-op-effective-palette="host"]) [data-message-author-role="assistant"] .code-header,
 html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"]:not([data-op-effective-palette="host"]) [data-turn="assistant"] .code-header,
 html[data-op-enabled="true"][data-op-host="chatgpt"][data-op-sticky-code="true"]:not([data-op-effective-palette="host"]) :where([data-testid="code-block-header"]):not(.op-spec-pad.op-spec-pad),
@@ -134,6 +136,7 @@ html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][da
   margin-bottom: 0 !important;
   min-height: 0 !important;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][data-op-home="false"]:not([data-op-effective-palette="host"]) :is([data-op-thread-footer="true"][data-thread-scroll-footer="true"], [data-op-thread-footer="true"] [data-thread-scroll-footer="true"])::after */
 html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][data-op-home="false"]:not([data-op-effective-palette="host"]) [data-op-thread-footer="true"][data-thread-scroll-footer="true"]::after,
 html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][data-op-home="false"]:not([data-op-effective-palette="host"]) [data-op-thread-footer="true"] [data-thread-scroll-footer="true"]::after {
   height: 0 !important;
@@ -155,6 +158,7 @@ html[data-op-enabled="true"][data-op-composer="true"][data-op-host="chatgpt"][da
 }
 
 /* === Code Surface Readability (v0.3.0) === */
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) :is([data-testid="code-block"], .code-block-wrapper) */
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-testid="code-block"],
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) .code-block-wrapper {
   display: block !important;
@@ -172,6 +176,7 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-pale
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) :is([data-testid="code-block"], .code-block-wrapper) > pre:first-child {
   border-radius: calc(var(--op-radius-md) - 1px) !important;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) :is([data-message-author-role] .code-header, [data-turn] .code-header, [data-testid="code-block-header"], [data-test-id="code-block-header"]) */
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-message-author-role] .code-header,
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) [data-turn] .code-header,
 html[data-op-enabled="true"][data-op-host="chatgpt"]:not([data-op-effective-palette="host"]) :where([data-testid="code-block-header"]):not(.op-spec-pad.op-spec-pad),
@@ -201,6 +206,7 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="
   --thread-body-max-width: var(--op-reading-width, 48rem) !important;
   --user-chat-width: min(100%, calc(var(--op-reading-width, 48rem) * 0.8)) !important;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :is(#thread-bottom-container,#thread-bottom,#thread-bottom [class*="--thread-content-max-width"]) */
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :where(#thread-bottom-container):not(#op-spec-pad.op-spec-pad),
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :where(#thread-bottom):not(#op-spec-pad.op-spec-pad),
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) #thread-bottom [class*="--thread-content-max-width"] {
@@ -250,6 +256,7 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="
   margin-left: max(0px, calc((100% - var(--op-reading-width, 48rem) - 40px) / 2 + var(--op-reading-shift, 0px))) !important;
   margin-right: 0 !important;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :is([data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer]),[data-thread-composer-backdrop="true"] form[data-chatgpt-composer]) */
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) [data-thread-composer-backdrop="true"] :has(form[data-chatgpt-composer]),
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) [data-thread-composer-backdrop="true"] form[data-chatgpt-composer] {
   --thread-content-max-width: var(--op-reading-width, 48rem) !important;
@@ -276,11 +283,13 @@ html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="
   margin-left: max(0px, calc((100% - var(--op-reading-width, 48rem) - 40px) / 2 + var(--op-reading-shift, 0px))) !important;
   margin-right: 0 !important;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :is([data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"]),[data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])) */
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) [data-content-search-unit-key$=":user"] :has([data-user-message-bubble="true"]),
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) [data-message-author-role="user"] :has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"]) {
   --user-chat-width: min(100%, calc(var(--op-reading-width, 48rem) * 0.8)) !important;
   max-width: 100% !important;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :is([data-user-message-bubble="true"],[data-message-author-role="user"] :where(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"]),[data-message-author-role="user"] > div:not(:has(.bg-token-message-surface,.user-message-bubble-color,[data-testid="user-message-bubble"],[data-user-message-bubble="true"])),[data-testid="user-message"],[data-turn="user"] .user-message-bubble-color,[data-turn="user"] > div > div) */
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) :where([data-user-message-bubble="true"]):not(op-spec-pad.op-spec-pad.op-spec-pad),
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) [data-message-author-role="user"] .bg-token-message-surface:not(op-spec-pad),
 html[data-op-enabled="true"][data-op-host="chatgpt"]:is([data-op-content-width="wide"],[data-op-content-width="full"]) [data-message-author-role="user"] .user-message-bubble-color:not(op-spec-pad),

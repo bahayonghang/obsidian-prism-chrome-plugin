@@ -30,6 +30,7 @@ html[data-op-enabled="true"] [data-op-main-surface="true"] {
 
 /* Both the narrow app rail and the conversation history are real surfaces.
  * Glass is a painted sheen, not a permanent full-height backdrop blur. */
+/* #68 expanded from: html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where([data-op-sidebar-surface="true"],#stage-slideover-sidebar,#app-rail,[data-testid="app-rail"],[data-testid="sidebar"],bard-sidenav,mat-sidenav) */
 html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where([data-op-sidebar-surface="true"]),
 html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where(#stage-slideover-sidebar),
 html[data-op-enabled="true"]:not([data-op-effective-palette="host"]):not([data-op-sidebar-style="native"]) :where(#app-rail),
@@ -197,6 +198,7 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
 }
 
 /* Portal menus share the palette without changing their positioning or behavior. */
+/* #68 expanded from: html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) :is([role="menu"],[data-radix-popper-content-wrapper]>[role="dialog"],.mat-mdc-menu-panel) */
 html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) :where([role="menu"]):not(.op-spec-pad.op-spec-pad),
 html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) [data-radix-popper-content-wrapper]>[role="dialog"],
 html[data-op-enabled="true"]:not([data-op-effective-palette="host"]) :where(.mat-mdc-menu-panel):not(.op-spec-pad.op-spec-pad) {
@@ -334,6 +336,7 @@ html[data-op-ambient-style="spotlight"] .op-aurora-one {
   left: -8%;bottom: -49%;width: 116%;height: 124%;
   background: radial-gradient(ellipse at 50% 48%,color-mix(in srgb,var(--op-accent) 70%,var(--op-horizon-blue)) 0%,color-mix(in srgb,var(--op-horizon-violet) 36%,transparent) 30%,transparent 63%);
 }
+/* #68 expanded from: html[data-op-ambient-style="spotlight"] :is(.op-aurora-two,.op-aurora-three) */
 html[data-op-ambient-style="spotlight"] .op-aurora-two,
 html[data-op-ambient-style="spotlight"] .op-aurora-three {
   display: none;
@@ -530,6 +533,7 @@ html[data-op-texture="glyphs"] .op-ambient-glyphs { display: block; }
 .op-thought-result:not(:empty) { padding-top: 12px;margin-top: 10px;border-top: 1px solid var(--op-border); }
 
 /* CSS and JavaScript share the same effective motion policy. */
+/* #68 expanded from: html[data-op-motion="off"] :is([data-op-owned], .op-aurora, .op-ambient-rim, [data-op-composer-surface="true"], [data-op-sidebar-surface="true"] :is(a, button, [role="button"])) */
 html[data-op-motion="off"] :where([data-op-owned]):not(.op-spec-pad.op-spec-pad),
 html[data-op-motion="off"] :where(.op-aurora):not(.op-spec-pad.op-spec-pad),
 html[data-op-motion="off"] :where(.op-ambient-rim):not(.op-spec-pad.op-spec-pad),
@@ -1101,6 +1105,7 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
   outline: 2px solid var(--op-accent);
   outline-offset: 2px;
 }
+/* #68 expanded from: html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :is([data-op-composer-add="true"], [data-op-model-capsule="true"], [data-op-model-capsule="true"] :is(svg, mat-icon, .mat-icon, span), [data-op-composer-primary-action="true"], [data-op-composer-chip="true"], [data-op-composer-toolbar="true"] :is(button, [role="button"])) */
 html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :where([data-op-composer-add="true"]):not(.op-spec-pad.op-spec-pad),
 html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) :where([data-op-model-capsule="true"]):not(.op-spec-pad.op-spec-pad),
 html[data-op-enabled="true"][data-op-composer="true"][data-op-motion="off"]:not([data-op-effective-palette="host"]) [data-op-model-capsule="true"] :where(svg):not(.op-spec-pad),
@@ -1266,6 +1271,7 @@ html[data-op-enabled="true"][data-op-composer="true"]:not([data-op-effective-pal
 /* Per-level weights for the scoped message headings in host-chatgpt.css and host-gemini.css. */
 html[data-op-enabled="true"] h1 { --op-heading-weight: 700; }
 html[data-op-enabled="true"] h2 { --op-heading-weight: 650; }
+/* #68 expanded from: html[data-op-enabled="true"] :is(h3,h4) */
 html[data-op-enabled="true"] h3,
 html[data-op-enabled="true"] h4 { --op-heading-weight: 600; }
 

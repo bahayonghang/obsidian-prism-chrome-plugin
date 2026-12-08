@@ -26,6 +26,8 @@ import { checkCodeAndNativeMathSurfaces } from './code-math-surface.mjs';
 // v0.4.1 #34 Dual-host offline Temml MathML Formula Preview, toggle, copy preservation, fold coordination & zero-residue restore
 import { checkFormulaPreview } from './formula-preview.mjs';
 import { checkSidebarActiveHighlight } from './sidebar-highlight.mjs';
+// v0.4.8 #69 Stream Ink gate: data-op-stream-ink + CSS.highlights lifecycle and zero residue
+import { checkStreamInk } from './stream-ink.mjs';
 import { paragraphWidth, waitUntil } from './measure.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1445,6 +1447,8 @@ try {
     await checkFormulaPreview(liveSuite);
     // v0.4.3 #42 Sidebar active highlight shaped as icon tile or single whole-row layer
     await checkSidebarActiveHighlight(liveSuite);
+    // v0.4.8 #69 Stream Ink gate opens only while streaming and leaves zero residue
+    await checkStreamInk(liveSuite);
   }
   if (!liveOnly && !baselinesOnly) {
     await checkPopupIntrinsicSize({ browser, root: ROOT, engine, fixtureBridge, artifacts: ARTIFACTS });

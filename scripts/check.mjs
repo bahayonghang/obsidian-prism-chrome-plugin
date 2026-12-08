@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, relative, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { splitTopLevelSelectors, parseCssRules, checkIsExpansions } from './css-selectors.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = path => readFileSync(resolve(root, path), 'utf8');
@@ -112,70 +113,6 @@ const temmlCssCode = temmlCss.replace(/\/\*[\s\S]*?\*\//g, '');
 assert(!/@font-face\b|@import\b|\.woff2?\b|url\(\s*['"]?https?:/i.test(temmlCssCode), 'vendor/temml/temml-local.css: forbidden webfont, @import, or remote url');
 assert(!/^\s*(?:body|math)(?![\w-])/m.test(temmlCssCode), 'vendor/temml/temml-local.css: unscoped body or math rule');
 
-function splitTopLevelSelectors(selectorText) {
-  const parts = [];
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let quote = '';
-  let start = 0;
-  for (let i = 0; i < selectorText.length; i++) {
-    const ch = selectorText[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = '';
-      continue;
-    }
-    if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === '(') parenDepth++;
-    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
-    else if (ch === '[') bracketDepth++;
-    else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
-    else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
-      const part = selectorText.slice(start, i).trim();
-      if (part) parts.push(part);
-      start = i + 1;
-    }
-  }
-  const tail = selectorText.slice(start).trim();
-  if (tail) parts.push(tail);
-  return parts;
-}
-
-function parseCssRules(css) {
-  const rules = [];
-  let i = 0;
-  while (i < css.length) {
-    const open = css.indexOf('{', i);
-    if (open === -1) break;
-    const selector = css.slice(i, open).trim();
-    let depth = 1;
-    let quote = '';
-    let j = open + 1;
-    while (j < css.length && depth > 0) {
-      const ch = css[j];
-      if (quote) {
-        if (ch === '\\') j++;
-        else if (ch === quote) quote = '';
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === '{') {
-        depth++;
-      } else if (ch === '}') {
-        depth--;
-      }
-      j++;
-    }
-    const body = css.slice(open + 1, j - 1).trim();
-    if (selector.startsWith('@')) {
-      rules.push({ selector, body, isAtRule: true, nested: parseCssRules(body) });
-    } else if (selector) {
-      rules.push({ selector, body, isAtRule: false });
-    }
-    i = j;
-  }
-  return rules;
-}
-
 function validateTemmlSelectors(rules) {
   for (const rule of rules) {
     if (rule.isAtRule) {
@@ -259,6 +196,16 @@ for (const { file, selector } of contentScriptSelectors()) {
   rootOnlyUnbucketed.push(`${file}: ${selector}`);
 }
 assert.equal(rootOnlyUnbucketed.length, 0, `Selectors whose rightmost compound cannot be bucketed and whose only ancestor gate is the root element are matched against every element on every style recalc (#68). Expand :is()/:where() into a selector list that keeps specificity:\n${rootOnlyUnbucketed.join('\n')}`);
+// v0.4.8 #68: every expanded :is()/:where() rule keeps the per-branch specificity of the selector it replaced.
+const contentStylesheets = [...new Set(chrome.content_scripts.flatMap(group => group.css || []).filter(file => file.startsWith('styles/')))];
+let expandedRules = 0;
+const expansionErrors = contentStylesheets.flatMap(file => {
+  const { errors, rules } = checkIsExpansions(file, read(file));
+  expandedRules += rules;
+  return errors;
+});
+assert.equal(expansionErrors.length, 0, `Expanded :is()/:where() rules must keep each branch at the original specificity (#68):\n${expansionErrors.join('\n')}`);
+assert(expandedRules >= 22, `expected the 22 #68 "expanded from" annotations, found ${expandedRules}`);
 const html = read('popup/popup.html');
 assert(!/\son[a-z]+\s*=/i.test(html), 'Popup cannot use inline event handlers');
 for (const script of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
