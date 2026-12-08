@@ -85,7 +85,7 @@
 | 根因 | Ticket | 修复 |
 |---|---|---|
 | CDK overlay、`[popover]`、菜单 portal 的增删，按钮焦点/ripple 等交互态 class 翻转，以及胶囊 `aria-expanded` 变化都会触发全量 `scan()` | `#67` | 在 `MutationObserver` 中筛掉这类记录：portal 宿主（不含 Prism 受保护面）里的变更忽略；class 变化用 `attributeOldValue` 比对 token 差异，只有交互态 token 变化时才忽略；可展开的 composer 控件的 `aria-expanded` 变化也忽略。`findComposerChips` 排除 `[popover]`/menu/listbox/tooltip。 |
-| 根级 `html[data-op-*] :is(a, b, …)` 这类多参数 `:is()`/`:where()` 规则 Chrome 无法按最右复合选择器分桶，每个元素都要逐条匹配 | `#68` | 展开为逐条选择器，只把必要的复合选择器包进 `:where()`，再用永不命中的 `:not(.op-spec-pad…)` 把特异性补回原值；`scripts/check.mjs` 新增门禁：内容脚本 CSS 中根级不可分桶选择器数量必须为 0。 |
+| 根级 `html[data-op-*] :is(a, b, …)` 这类多参数 `:is()`/`:where()` 规则 Chrome 无法按最右复合选择器分桶，每个元素都要逐条匹配 | `#68` | 展开为逐条选择器，只把必要的复合选择器包进 `:where()`，再用永不命中的 `:not(.op-spec-pad…)` 把特异性补回原值；`scripts/check.mjs` 新增门禁：内容脚本 CSS 中根级不可分桶选择器数量必须为 0。每条改写规则前都有 `/* #68 expanded from: <原选择器> */` 注释；`check.mjs`（`scripts/css-selectors.mjs`）据此重新展开原选择器，逐分支比对特异性（`:is()` 分支等于原参数表最大值，`:where()` 分支为 0），带 `op-spec-pad` 却没有注释的规则直接报错。 |
 | 五条 `::highlight(op-stream-fN)` 规则在不流式输出时也参与每次重算 | `#69` | 规则加上 `html[data-op-stream-ink="true"]` 门，只在流式淡入期间打开（`addTextFade` 时打开，`clearHighlights` 时关闭）；属性不在时由 bloom filter 直接排除，关闭后无残留。 |
 | ChatGPT `:not(:has([class*="transcriptContent"]))` 让任意 class 变化都使整篇文档样式失效 | `#70` | 运行时给 transcript 容器打上可逆标记 `data-op-transcript`（`adapter.contentWidthMarkers()`，仅在 `wide`/`full` 时打），CSS 改为 `:has([data-op-transcript="true"])`；`check.mjs` 禁止在 `:has()` 参数中使用子串类属性选择器。 |
 
